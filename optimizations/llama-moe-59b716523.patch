@@ -145,10 +145,18 @@ index 0ecc07c..c27ea75 100644
      kernels/mul_mv_mma.metal
      kernels/mul_mm.metal
 diff --git a/ggml/src/ggml-metal/ggml-metal-device.m b/ggml/src/ggml-metal/ggml-metal-device.m
-index 50e8fd9..fd769e8 100644
+index 50e8fd9..1fc299d 100644
 --- a/ggml/src/ggml-metal/ggml-metal-device.m
 +++ b/ggml/src/ggml-metal/ggml-metal-device.m
-@@ -1646,6 +1646,17 @@ bool ggml_metal_device_supports_op(ggml_metal_device_t dev, const struct ggml_te
+@@ -129,6 +129,7 @@ int ggml_metal_pipeline_max_theads_per_threadgroup(struct ggml_metal_pipeline_wi
+     X(FA_VEC_Q5_0,     fa_vec_q5_0)    \
+     X(FA_VEC_Q5_1,     fa_vec_q5_1)    \
+     X(FA_VEC_Q8_0,     fa_vec_q8_0)    \
++    X(MOE_DECODE,          moe_decode)         \
+     X(MUL_MV,          mul_mv)         \
+     X(MUL_MV_MMA,      mul_mv_mma)     \
+     X(MUL_MM,          mul_mm)         \
+@@ -1646,6 +1647,17 @@ bool ggml_metal_device_supports_op(ggml_metal_device_t dev, const struct ggml_te
                 default:
                      return false;
              }
@@ -167,7 +175,7 @@ index 50e8fd9..fd769e8 100644
          case GGML_OP_RESHAPE:
          case GGML_OP_VIEW:
 diff --git a/ggml/src/ggml-metal/ggml-metal-ops.cpp b/ggml/src/ggml-metal/ggml-metal-ops.cpp
-index 8856ef2..fc529d9 100644
+index 8856ef2..19f52d5 100644
 --- a/ggml/src/ggml-metal/ggml-metal-ops.cpp
 +++ b/ggml/src/ggml-metal/ggml-metal-ops.cpp
 @@ -333,6 +333,10 @@ static int ggml_metal_op_encode_impl(ggml_metal_op_t ctx, int idx) {
@@ -205,7 +213,7 @@ index 8856ef2..fc529d9 100644
 +    b_act.offs += (size_t) n_embd * sizeof(float);   // dst = [out | act(8*n_ff)]
 +
 +    {
-+        auto p = ggml_metal_library_get_pipeline(lib, "moe_gate_up_swiglu");
++        auto p = ggml_metal_library_compile_pipeline(lib, "moe_gate_up_swiglu", "moe_gate_up_swiglu", nullptr);
 +
 +        ggml_metal_encoder_set_pipeline(enc, p);
 +        ggml_metal_encoder_set_buffer  (enc, ggml_metal_get_buffer_id(op->src[0]), 0);
@@ -222,7 +230,7 @@ index 8856ef2..fc529d9 100644
 +    ggml_metal_encoder_memory_barrier(enc);
 +
 +    {
-+        auto p = ggml_metal_library_get_pipeline(lib, "moe_down_weighted");
++        auto p = ggml_metal_library_compile_pipeline(lib, "moe_down_weighted", "moe_down_weighted", nullptr);
 +
 +        ggml_metal_encoder_set_pipeline(enc, p);
 +        ggml_metal_encoder_set_buffer  (enc, ggml_metal_get_buffer_id(op->src[3]), 0);

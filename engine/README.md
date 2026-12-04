@@ -43,8 +43,8 @@ engine/
   4 heads x 128, pool ratio 4, budget 2048 tokens (512 pools).
 * GDN: 16 K/QK heads, 32 V heads, head dim 128, conv kernel 4, state 128.
 * PLE/Engram: layer 1, trigram, 16 heads x 128 dim, table
-  `per_layer_token_embd.weight` `[128, 160003584]` IQ4_NL (11.5 GiB, shard 2).
-* Shards: 24.7 GiB + 11.5 GiB = 36.2 GB. Both were present for the runs below.
+  `per_layer_token_embd.weight` `[128, 160003584]` IQ4_NL (11.52 GB, shard 2).
+* Shards: 24.72 GB + 11.52 GB = 36.24 GB. Both were present for the runs below.
 
 **Irreducible backend fact:** the installed Homebrew llama.cpp (`1.1.0`,
 build 12774, commit `171527522`) contains the `qwen4exp` graph but its tokenizer
@@ -113,10 +113,7 @@ Reused low-level kernels, stated explicitly:
 * The **reference oracle** `tools/ref_logits.cpp` links libllama. It is only a
   validation tool, never used by the server.
 
-The engine is not a wrapper around `llama-server`: llama.cpp cannot load this
-model due to the pre-tokenizer string, and the runtime/state/graph here are
-separate code. The dependency boundary is exactly the two kernel entry points
-above.
+The standalone server owns the model graph, sequence state and serving runtime. The pinned upstream llama.cpp build b12973 also supports the released Qwen4 tokenizer and acts as this project’s performance reference.
 
 ## Current limitations
 

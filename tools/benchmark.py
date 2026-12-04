@@ -226,6 +226,42 @@ def needle(port, budget):
     return outcome
 
 
+def qualify_chat(port):
+    route = "/v1/chat/completions"
+    model = query(port, "/v1/models")["data"][0]["id"]
+    base = {"model": model, "temperature": 0, "max_tokens": 160}
+
+    def reply(messages, **extra):
+        return query(port, route, base | {"messages": messages} | extra)["choices"][0]["message"]
+
+    reasoning = reply(
+        [{"role": "user", "content": "Two teams have seven people each. Three people leave. How many remain?"}],
+        chat_template_kwargs={"reasoning_effort": "high", "enable_thinking": True},
+    )
+    lookup = {
+        "type": "function",
+        "function": {
+            "name": "lookup_catalog",
+            "description": "Look up an item in the internal test catalog.",
+            "parameters": {"type": "object", "properties": {"item": {"type": "string"}}, "required": ["item"]},
+        },
+    }
+    messages = [{"role": "user", "content": "Use lookup_catalog to find the code for 'river'. Reply with the code only."}]
+    settings = {"reasoning_effort": "off", "enable_thinking": False}
+    asked = reply(messages, tools=[lookup], tool_choice="required", chat_template_kwargs=settings)
+    calls = asked.get("tool_calls", [])
+    completed = False
+    if len(calls) == 1 and calls[0]["function"]["name"] == "lookup_catalog":
+        messages.extend([asked, {
+            "role": "tool", "tool_call_id": calls[0]["id"], "content": '{"code":"RIVER-247"}',
+        }])
+        answer = reply(messages, tools=[lookup], tool_choice="none", chat_template_kwargs=settings)
+        completed = "RIVER-247" in (answer.get("content") or "")
+    return {"reasoning_answer": "11" in (reasoning.get("content") or ""),
+            "reasoning_exposed": bool(reasoning.get("reasoning_content")),
+            "tools_roundtrip": completed}
+
+
 def run(config, *, gate, smoke, chat_eval, code_eval):
     _, shards = model_paths()
     model = shards[0][0]
@@ -292,6 +328,7 @@ def run(config, *, gate, smoke, chat_eval, code_eval):
                 result["needles"] = [needle(port, size) for size in (per_slot // 2, per_slot - 64)]
                 if not all(s["found"] for s in result["needles"]):
                     raise RuntimeError("Long-context retrieval gate failed")
+                result["api_gates"] = qualify_chat(port)
             if chat_eval:
                 from chat_workload import evaluate
                 model_id = query(port, "/v1/models")["data"][0]["id"]

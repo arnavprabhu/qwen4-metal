@@ -40,7 +40,7 @@ same 5-token direct prompt after warm-up is 1.5-1.7 s.
 profile T=1: ple 5.4  hc 56.3  gdn 124.7  qsa 32.6  moe 171.7  head 71.9 ms
 ```
 
-Total 462.6 ms. `head` is the HC head mixer plus the 5.3 GiB Q6_K LM head
+Total 462.6 ms. `head` is the HC head mixer plus the 417 MB Q6_K LM head
 (~52 ms of it is bandwidth-bound at about 100 GB/s). `moe` is the 8-expert
 routed block for 40 layers. `gdn` is 30 delta-rule layers, dominated by the
 scalar 128x128 state update.
@@ -73,9 +73,13 @@ are compute-limited and are the target for the Metal plug-in.
 | `北京是中国的` greedy 5 tokens | diverges at a near-tie (18.04 vs 18.58) |
 | HTTP non-stream, stream, completions | all returned valid OpenAI payloads |
 
+## Metal plug-in validation
+
+Q8_0, Q4_K, Q5_K and Q6_K matvec each matched the scalar reference on 257 real checkpoint rows and two input vectors. The largest absolute difference was 2.32e-6. The full Metal-enabled engine returned `hello` for a 31-token greedy chat prompt. That smoke test took 5.22 s of prefill and 0.47 s to generate and stop. It is a correctness check with one emitted token.
+
 ## Not yet measured
 
-* Metal `matmul_q` end-to-end tok/s (the dylib loads; GPU runs deferred).
+* Sustained Metal plug-in end-to-end throughput.
 * Concurrent sequences / KV pool soak.
 * Long-context retrieval (16k-1M).
 * MTP speculative decoding (not implemented).
