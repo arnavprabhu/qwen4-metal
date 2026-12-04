@@ -5,6 +5,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import fcntl
+from functools import partial
 import hashlib
 import json
 from pathlib import Path
@@ -17,6 +18,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from uuid import uuid4
 
 from config_env import backend_environment
 from inspect_gguf import ROOT, model_paths
@@ -53,7 +55,7 @@ def preflight():
         name = Path(executable).name
         if name == "omlx-server" and omlx_unloaded(pid):
             continue
-        if re.match(r"^(llama-(server|bench|cli|completion)|ollama|omlx-server|qwen4-.*)$", name):
+        if re.match(r"^(llama-(server|bench|cli|completion)|splash|ollama|omlx-server|qwen4-.*)$", name):
             engines.append(f"{pid} {name}")
     if engines:
         raise RuntimeError("Another engine is active: " + ", ".join(engines))
@@ -77,10 +79,11 @@ def omlx_unloaded(pid):
 
 
 class MemoryGuard:
-    def __init__(self, process, cap, idle_gpu):
+    def __init__(self, process, cap, idle_gpu, *, include_children=False):
         self.process = process
         self.cap = cap
         self.idle_gpu = idle_gpu
+        self.include_children = include_children
         self.peak = 0
         self.error = None
         self.stop = threading.Event()
@@ -89,7 +92,7 @@ class MemoryGuard:
     def watch(self):
         while not self.stop.is_set() and self.process.poll() is None:
             try:
-                rss = int(command("ps", "-o", "rss=", "-p", str(self.process.pid)).strip()) * 1024
+                rss = self.rss()
                 _, gpu = gpu_stats()
                 self.peak = max(self.peak, rss + max(0, gpu - self.idle_gpu))
                 if self.peak > self.cap:
@@ -102,6 +105,17 @@ class MemoryGuard:
                     self.process.send_signal(signal.SIGINT)
                 return
             self.stop.wait(0.5)
+
+    def rss(self):
+        if not self.include_children:
+            return int(command("ps", "-o", "rss=", "-p", str(self.process.pid)).strip()) * 1024
+        rows = [tuple(map(int, row.split())) for row in command("ps", "-axo", "pid=,ppid=,rss=").splitlines()]
+        tracked = {self.process.pid}
+        while True:
+            children = {pid for pid, parent, _ in rows if parent in tracked}
+            if children <= tracked:
+                return sum(size for pid, _, size in rows if pid in tracked) * 1024
+            tracked.update(children)
 
 
 def request(port, route, payload=None, timeout=300):
@@ -141,15 +155,21 @@ QUESTIONS = (
 )
 
 
-def completion(port, prompt, tokens, *, ignore_eos=False):
+def completion(port, prompt, tokens, *, ignore_eos=False, splash_model=None):
     stats = None
+    metrics = None
     text = []
     first = None
     start = time.monotonic()
-    with request(port, "/completion", {
-        "prompt": prompt, "n_predict": tokens, "cache_prompt": False,
-        "stream": True, "seed": 47, "temperature": 0, "ignore_eos": ignore_eos,
-    }) as response:
+    body = {"prompt": prompt, "stream": True, "seed": 47, "temperature": 0}
+    if splash_model:
+        route = "/v1/completions"
+        body.update(model=splash_model, max_tokens=tokens, ignore_eos=ignore_eos,
+                    stream_options={"include_usage": True}, cache_salt=uuid4().hex)
+    else:
+        route = "/completion"
+        body.update(n_predict=tokens, cache_prompt=False, ignore_eos=ignore_eos)
+    with request(port, route, body) as response:
         for line in response:
             if not line.startswith(b"data:"):
                 continue
@@ -159,13 +179,14 @@ def completion(port, prompt, tokens, *, ignore_eos=False):
             packet = json.loads(data)
             if packet.get("error"):
                 raise RuntimeError(str(packet["error"]))
-            content = packet.get("content", "")
+            content = ("".join(choice.get("text", "") for choice in packet.get("choices", []))
+                       if splash_model else packet.get("content", ""))
             if content:
                 if first is None:
                     first = time.monotonic() - start
                 text.append(content)
-            if packet.get("stop"):
-                stats = packet["timings"]
+            stats = packet.get("timings") or stats
+            metrics = packet.get("metrics") or metrics
     if first is None or not stats:
         raise RuntimeError("Completion stream did not return text and timings")
     output = "".join(text)
@@ -175,61 +196,62 @@ def completion(port, prompt, tokens, *, ignore_eos=False):
         "ttft_ms": first * 1000,
         "wall_ms": (time.monotonic() - start) * 1000,
         "timings": stats,
+        **({"metrics": metrics} if metrics else {}),
         "digest": hashlib.sha256(output.encode()).hexdigest(),
         "unique_sixgrams_fraction": len(set(grams)) / len(grams) if grams else None,
         "preview": output[:100],
     }
 
 
-def tokenize(port, text, *, parse_special=False):
+def tokenize(port, text, *, parse_special=False, splash=False):
     return query(port, "/tokenize", {
-        "content": text, "add_special": False, "parse_special": parse_special,
+        "content": text, "add_special": False, "parse_special": parse_special or splash,
     })["tokens"]
 
 
-def prefill(port, length):
+def prefill(port, length, *, complete=completion, encode=tokenize):
     units = (
         "The observatory uses a blue filter at dawn. The railway station records every weekday "
         "arrival. Community gardeners mark separate plots with small wooden signs. "
     )
-    tokens = tokenize(port, "Recorded observations. " + units * length)[:length - 12]
-    tokens += tokenize(port, "\nSummarize the observations above in one sentence.")[:12]
-    return completion(port, tokens, 1)
+    tokens = encode(port, "Recorded observations. " + units * length)[:length - 12]
+    tokens += encode(port, "\nSummarize the observations above in one sentence.")[:12]
+    return complete(port, tokens, 1)
 
 
-def code_workload(port):
+def code_workload(port, *, complete=completion, encode=tokenize):
     path = Path("/Applications/oMLX.app/Contents/Resources/omlx/admin/bench_corpora/code_python.txt")
     text = path.read_text(encoding="utf-8")
     samples = {}
     for length in (1024, 4096):
         prefix = f"BENCH-{hashlib.sha256(str(length).encode()).hexdigest()[:32]} "
-        tokens = tokenize(port, prefix + text)
+        tokens = encode(port, prefix + text)
         if len(tokens) < length:
             raise ValueError("The installed oMLX corpus is too short for this workload")
-        samples[str(length)] = completion(port, tokens[:length], 64, ignore_eos=True)
+        samples[str(length)] = complete(port, tokens[:length], 64, ignore_eos=True)
     return samples
 
 
-def needle(port, budget, target="CATALOG-47291"):
+def needle(port, budget, target="CATALOG-47291", *, complete=completion, encode=tokenize):
     paragraph = (
         "The observatory catalog contains information about astronomical instruments and their repair. "
         "On rainy days the curators update the history of the mountain station. "
     )
-    intro = tokenize(port, "<|im_start|>user\nAnswer using the records. Find the access code for Marina's record.\n",
+    intro = encode(port, "<|im_start|>user\nAnswer using the records. Find the access code for Marina's record.\n",
                      parse_special=True)
-    haystack = tokenize(port, paragraph * budget)
-    marker = tokenize(port, f"\nMarina's access code is {target}.\n")
-    suffix = tokenize(port, "\nQuestion: What is Marina's access code? Reply with only the code."
+    haystack = encode(port, paragraph * budget)
+    marker = encode(port, f"\nMarina's access code is {target}.\n")
+    suffix = encode(port, "\nQuestion: What is Marina's access code? Reply with only the code."
                       "<|im_end|>\n<|im_start|>assistant\n<think></think>", parse_special=True)
     middle = budget // 2
     pad = budget - len(intro) - len(marker) - len(suffix)
     prompt = intro + haystack[:middle] + marker + haystack[middle:pad] + suffix
-    outcome = completion(port, prompt, 28)
+    outcome = complete(port, prompt, 28)
     outcome["found"] = target in outcome["preview"]
     return outcome
 
 
-def qualify_chat(port):
+def qualify_chat(port, *, splash=False):
     route = "/v1/chat/completions"
     model = query(port, "/v1/models")["data"][0]["id"]
     base = {"model": model, "temperature": 0, "max_tokens": 160}
@@ -237,10 +259,13 @@ def qualify_chat(port):
     def reply(messages, **extra):
         return query(port, route, base | {"messages": messages} | extra)["choices"][0]["message"]
 
+    high = {"reasoning_effort": "high"} if splash else {
+        "chat_template_kwargs": {"reasoning_effort": "high", "enable_thinking": True},
+    }
     reasoning = reply(
         [{"role": "user", "content": "Two teams have seven people each. Three people leave. Give the final count in one sentence."}],
         max_tokens=512,
-        chat_template_kwargs={"reasoning_effort": "high", "enable_thinking": True},
+        **high,
     )
     lookup = {
         "type": "function",
@@ -251,20 +276,26 @@ def qualify_chat(port):
         },
     }
     messages = [{"role": "user", "content": "Use lookup_catalog to find the code for 'river'. Reply with the code only."}]
-    settings = {"reasoning_effort": "off", "enable_thinking": False}
-    asked = reply(messages, tools=[lookup], tool_choice="required", chat_template_kwargs=settings)
+    settings = {"reasoning_effort": "none"} if splash else {
+        "chat_template_kwargs": {"reasoning_effort": "off", "enable_thinking": False},
+    }
+    asked = reply(messages, tools=[lookup], tool_choice="required", **settings)
     calls = asked.get("tool_calls", [])
     completed = False
     if len(calls) == 1 and calls[0]["function"]["name"] == "lookup_catalog":
         messages.extend([asked, {
             "role": "tool", "tool_call_id": calls[0]["id"], "content": '{"code":"RIVER-247"}',
         }])
-        answer = reply(messages, tools=[lookup], tool_choice="none", chat_template_kwargs=settings)
+        answer = reply(messages, tools=[lookup], tool_choice="none", **settings)
         completed = "RIVER-247" in (answer.get("content") or "")
     cache_args = {"prompt": "The following numbers are in ascending order: 1, 2, 3, 4.",
                   "n_predict": 1, "temperature": 0, "cache_prompt": True}
-    query(port, "/completion", cache_args)
-    cache_stats = query(port, "/completion", cache_args)["timings"]
+    route = "/completion"
+    if splash:
+        route = "/v1/completions"
+        cache_args = {"model": model, "prompt": cache_args["prompt"] * 8, "max_tokens": 1, "temperature": 0}
+    query(port, route, cache_args)
+    cache_stats = query(port, route, cache_args)["timings"]
     return {"reasoning_answer": bool(re.search(r"\b(?:11|eleven)\b", reasoning.get("content") or "", re.I)),
             "reasoning_exposed": bool(reasoning.get("reasoning_content")),
             "tools_roundtrip": completed,
@@ -272,8 +303,7 @@ def qualify_chat(port):
 
 
 def run(config, *, gate, smoke, chat_eval, code_eval):
-    _, shards = model_paths(manifest_path=ROOT / config.get("model_manifest", "configs/model.json"))
-    model = shards[0][0]
+    splash = config.get("engine") == "splash"
     profile, idle, idle_gpu = preflight()
     port = config["port"]
     try:
@@ -284,31 +314,41 @@ def run(config, *, gate, smoke, chat_eval, code_eval):
         pass
     else:
         raise RuntimeError(f"Port {port} is already serving HTTP")
-    flags = [
-        str(Path(config["server"]).expanduser()), "--host", "127.0.0.1", "--port", str(port),
-        "--model", str(model), "--ctx-size", str(config["context"]), "--parallel",
-        str(config["parallel"]), *config["args"],
-    ]
+    if splash:
+        from splash_backend import splash_launch
+
+        flags, environment = splash_launch(config)
+        environment.pop("SPLASH_API_KEY", None)
+    else:
+        _, shards = model_paths(manifest_path=ROOT / config.get("model_manifest", "configs/model.json"))
+        flags = [
+            str(Path(config["server"]).expanduser()), "--host", "127.0.0.1", "--port", str(port),
+            "--model", str(shards[0][0]), "--ctx-size", str(config["context"]), "--parallel",
+            str(config["parallel"]), *config["args"],
+        ]
+        environment = backend_environment(config)
     result = {"config": config, "timestamp": datetime.now().astimezone().isoformat(), "gpu_idle_pct": idle}
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     RESULTS.mkdir(exist_ok=True)
     log_path = RESULTS / f"{stamp}-{config['id']}.log"
     result["server_log"] = log_path.name
     start = time.monotonic()
-    environment = backend_environment(config)
     with log_path.open("w") as log:
         server = subprocess.Popen(flags, cwd=ROOT, env=environment, stdout=log, stderr=log)
-        guard = MemoryGuard(server, config["memory_cap_gib"] * GIB, idle_gpu)
+        guard = MemoryGuard(server, config["memory_cap_gib"] * GIB, idle_gpu, include_children=splash)
         guard.thread.start()
         try:
             wait_ready(port, server)
             result["startup_s"] = time.monotonic() - start
             print(f"Server ready after {result['startup_s']:.2f} s", flush=True)
+            model_id = query(port, "/v1/models")["data"][0]["id"] if (splash or chat_eval) else None
+            complete = partial(completion, splash_model=model_id) if splash else completion
+            encode = partial(tokenize, splash=True) if splash else tokenize
             prompts = QUESTIONS[:1] if smoke else QUESTIONS
             result["decode"] = []
             for i, question in enumerate(prompts):
                 prompt = f"<|im_start|>user\n{question}<|im_end|>\n<|im_start|>assistant\n<think></think>"
-                sample = completion(port, prompt, 16 if smoke else 64, ignore_eos=True)
+                sample = complete(port, prompt, 16 if smoke else 64, ignore_eos=True)
                 result["decode"].append(sample)
                 print(f"Decode {i + 1}/{len(prompts)}: {sample['timings']['predicted_per_second']:.2f} tok/s", flush=True)
             result["decode_median_tps"] = statistics.median(s["timings"]["predicted_per_second"] for s in result["decode"])
@@ -318,42 +358,41 @@ def run(config, *, gate, smoke, chat_eval, code_eval):
             if not smoke:
                 result["prefill"] = {}
                 for length in (512, 2048):
-                    result["prefill"][str(length)] = prefill(port, length)
+                    result["prefill"][str(length)] = prefill(port, length, complete=complete, encode=encode)
             if config["parallel"] > 1:
                 with ThreadPoolExecutor(max_workers=config["parallel"]) as pool:
                     start = time.monotonic()
-                    futures = [pool.submit(completion, port, q, 64, ignore_eos=True)
+                    futures = [pool.submit(complete, port, q, 64, ignore_eos=True)
                                for q in QUESTIONS[:config["parallel"]]]
                     samples = [future.result() for future in futures]
                 result["concurrent_aggregate_tps"] = sum(s["timings"]["predicted_n"] for s in samples) / (time.monotonic() - start)
             if gate:
-                per_slot = config["context"] // config["parallel"]
-                result["needles"] = [needle(port, size) for size in (per_slot // 2, per_slot - 64)]
+                per_slot = config["context"] if splash else config["context"] // config["parallel"]
+                check_needle = partial(needle, port, complete=complete, encode=encode)
+                result["needles"] = [check_needle(size) for size in (per_slot // 2, per_slot - 64)]
                 if not all(s["found"] for s in result["needles"]):
                     raise RuntimeError("Long-context retrieval gate failed")
                 if config["parallel"] > 1:
                     with ThreadPoolExecutor(max_workers=config["parallel"]) as pool:
                         result["concurrent_needles"] = []
                         for round_index in range(2):
-                            futures = [pool.submit(needle, port, per_slot - 64,
+                            futures = [pool.submit(check_needle, per_slot - 64,
                                        f"CATALOG-{47291 + round_index * config['parallel'] + i}")
                                        for i in range(config["parallel"])]
                             result["concurrent_needles"].extend(f.result() for f in futures)
                     if not all(s["found"] for s in result["concurrent_needles"]):
                         raise RuntimeError("Concurrent long-context retrieval gate failed")
-                result["api_gates"] = qualify_chat(port)
+                result["api_gates"] = qualify_chat(port, splash=splash)
                 if not all(result["api_gates"].values()):
                     raise RuntimeError("Reasoning, tool round-trip or prompt caching gate failed")
             if chat_eval:
                 from chat_workload import evaluate
-                model_id = query(port, "/v1/models")["data"][0]["id"]
-
                 def client(route, body, timeout):
                     return request(port, route, body, timeout)
 
-                result["openai_chat"] = evaluate(client, model_id, config["parallel"])
+                result["openai_chat"] = evaluate(client, model_id, config["parallel"], splash=splash)
             if code_eval:
-                result["code_workload"] = code_workload(port)
+                result["code_workload"] = code_workload(port, complete=complete, encode=encode)
             result["valid"] = True
         except (OSError, TimeoutError, ValueError, RuntimeError, KeyError) as error:
             detail = error.read().decode(errors="replace") if isinstance(error, urllib.error.HTTPError) else str(error)

@@ -1,0 +1,17 @@
+{
+  "repository": "RadixArk/Qwen4-35B-A3B-Dflash2",
+  "revision": "cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7",
+  "directory": "~/.omlx/models/RadixArk/Qwen4-35B-A3B-Dflash2",
+  "files": [
+    {
+      "name": "config.json",
+      "bytes": 2072,
+      "sha256": "62812584d0cb5a1824a8141d7996cd546a97df952fe785a8e6e0c07e96a0801f"
+    },
+    {
+      "name": "model.safetensors",
+      "bytes": 790326352,
+      "sha256": "50dd263ecee4e8e8ec26c1a7c3d3b9630450305483c35cad2f4b60cb7ad3dc9d"
+    }
+  ]
+}

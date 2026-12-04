@@ -1,15 +1,17 @@
 """Common streaming chat workload used for both GGUF and oMLX."""
 
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 import hashlib
 import json
 import statistics
 import time
+from uuid import uuid4
 
 from benchmark import QUESTIONS
 
 
-def chat(request, model_id, prompt, max_tokens=64):
+def chat(request, model_id, prompt, max_tokens=64, *, splash=False):
     body = {
         "model": model_id,
         "messages": [{"role": "user", "content": prompt}],
@@ -21,8 +23,12 @@ def chat(request, model_id, prompt, max_tokens=64):
         "stream": True,
         "stream_options": {"include_usage": True},
     }
+    if splash:
+        body.pop("chat_template_kwargs")
+        body.update(reasoning_effort="none", cache_salt=uuid4().hex)
     parts = []
     first = last = usage = None
+    timings = metrics = None
     start = time.monotonic()
     with request("/v1/chat/completions", body, 300) as stream:
         for line in stream:
@@ -35,6 +41,8 @@ def chat(request, model_id, prompt, max_tokens=64):
             if "error" in event:
                 raise RuntimeError(str(event["error"]))
             usage = event.get("usage") or usage
+            timings = event.get("timings") or timings
+            metrics = event.get("metrics") or metrics
             for choice in event.get("choices", []):
                 delta = choice["delta"]
                 text = delta.get("content") or delta.get("reasoning_content") or ""
@@ -45,7 +53,7 @@ def chat(request, model_id, prompt, max_tokens=64):
     if first is None or usage is None or usage["completion_tokens"] < 2 or last <= first:
         raise RuntimeError("Missing content, decoded token usage, or a measurable generation span")
     output = "".join(parts)
-    return {
+    result = {
         "prompt_tokens": usage["prompt_tokens"],
         "completion_tokens": usage["completion_tokens"],
         "ttft_ms": (first - start) * 1000,
@@ -54,13 +62,21 @@ def chat(request, model_id, prompt, max_tokens=64):
         "digest": hashlib.sha256(output.encode()).hexdigest(),
         "preview": output[:100],
     }
+    if splash:
+        if not timings or not metrics or not timings.get("predicted_per_second"):
+            raise RuntimeError("Splash did not provide native decode timing")
+        result["stream_estimated_tps"] = result["decode_tps"]
+        result["decode_tps"] = timings["predicted_per_second"]
+        result["metrics"] = metrics
+    return result
 
 
-def evaluate(request, model_id, parallel=1):
+def evaluate(request, model_id, parallel=1, *, splash=False):
     prompts = [q + " Write at least 120 words." for q in QUESTIONS]
     single = []
+    sample_chat = partial(chat, request, model_id, splash=splash)
     for prompt in prompts:
-        sample = chat(request, model_id, prompt)
+        sample = sample_chat(prompt)
         single.append(sample)
         print(f"Chat {len(single)}/{len(prompts)}: {sample['decode_tps']:.2f} tok/s", flush=True)
     result = {
@@ -71,7 +87,7 @@ def evaluate(request, model_id, parallel=1):
     if parallel > 1:
         start = time.monotonic()
         with ThreadPoolExecutor(max_workers=parallel) as pool:
-            futures = [pool.submit(chat, request, model_id, q) for q in prompts[:parallel]]
+            futures = [pool.submit(sample_chat, q) for q in prompts[:parallel]]
             streams = [future.result() for future in futures]
         result["concurrent_tokens_per_second"] = sum(s["completion_tokens"] for s in streams) / (time.monotonic() - start)
     return result

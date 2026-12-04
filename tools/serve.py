@@ -22,6 +22,11 @@ def main():
         parser.error("--port must be between 1 and 65535")
     try:
         config = json.loads(args.config.read_text())
+        if config.get("engine") == "splash":
+            from splash_backend import splash_launch
+
+            flags, environment = splash_launch(config, model_dir=args.model_dir, port=port)
+            os.execve(flags[0], flags, environment)
         _, shards = model_paths(args.model_dir, ROOT / config.get("model_manifest", "configs/model.json"))
         executable = ROOT / Path(config["server"]).expanduser()
         if not executable.is_file():
