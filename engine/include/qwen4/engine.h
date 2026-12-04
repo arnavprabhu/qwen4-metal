@@ -125,7 +125,7 @@ private:
 
     // Scratch used inside a single token.
     std::vector<float> tok_q_, tok_k_, tok_v_, tok_gate_, tok_out_, tok_sel_, tok_score_;
-    std::vector<float> tok_idxq_, tok_z_, tok_delta_, tok_conv_;
+    std::vector<float> tok_idxq_, tok_z_, tok_conv_;
     std::vector<int32_t> sel_cells_;
     std::vector<int32_t> top_idx_;
     std::vector<float> top_val_;
@@ -136,6 +136,8 @@ private:
 
     bool metal_enabled_ = false;
     bool cpu_fast_ = false;
+    bool cpu_routed_moe_ = false;
+    bool parallel_gdn_decode_ = false;
 
     void ensure_scratch(int T);
     void hc_mix(const std::string & prefix, const float * res, int T, float * mixed, float * inject, bool head = false);

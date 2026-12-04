@@ -89,6 +89,52 @@ prefill 5221.9 ms (5.9 tok/s), decode 467.0 ms for 1 token, total 5.7 s
 
 A subsequent 40-token prompt generated the same 16-token continuation with both native backends. CPU/ggml took 6.32 s for prefill and 5.51 s for decode (2.91 tok/s). The Metal plug-in took 6.17 s and 4.02 s (3.98 tok/s). These are single smoke measurements. The plug-in accepts up to four rows in one call. Larger prefill matmuls use the CPU.
 
+## Contiguous row scheduling
+
+Six greedy continuation prompts, eight CPU threads, warm weight pages and the
+same GGUF and ggml kernels in a control, candidate, control run.
+
+| Configuration | Decode forward tok/s | Median short prefill | Greedy matches |
+| --- | ---: | ---: | ---: |
+| Per-row scheduler, first control | 2.63 | 1.44 s | 6/6 |
+| Contiguous row claims | 8.79 | 0.414 s | 6/6 |
+| Per-row scheduler, second control | 2.63 | 1.46 s | 6/6 |
+
+Decode throughput uses the summed model-stage profile and excludes sampling
+and HTTP overhead. The profile with row claims averaged 72 ms in MoE and
+114 ms across all measured model stages.
+
+The opt-in Metal Q8_0 prompt kernel reused each weight across four tokens and
+passed a 513-row, nine-token real-shard check at 1.62e-7 absolute error.
+Median prefill across six 16–20 token prompts was 1.77 s with the kernel and
+1.62–1.63 s in the controls. Five of six greedy responses matched. The prompt
+kernel stays off by default.
+
+## Routed expert fusion
+
+On CPU, the eight experts share one Q8_K input quantization and two parallel
+jobs cover the gate/up and down projections. Eight worker threads gave
+15.51–15.65 forward tok/s versus 8.61–8.64 with separate projections. Twelve
+workers reached 14.27 tok/s. All six greedy texts and printed top-five logits
+matched. The standalone launcher selects eight threads and the CPU path uses
+fusion when the required ggml kernels and tensor layouts are available. Set
+`QWEN4_CPU_ROUTED_MOE=0` to reproduce the separate projections.
+
+With `QWEN4_METAL_ROUTED_MOE=1`, the plug-in dispatches a fused gate/up kernel
+followed by weighted down projections in a single command buffer. The kernel
+matched separate Metal matvecs on three checkpoint layouts with maximum
+absolute error of 4.7e-8. Its median forward throughput was 3.51 tok/s versus
+3.63–3.71 in matched Metal controls. Mapping the full expert tensors also
+increased memory recorded by the guard. The extension stays opt-in.
+
+## GDN recurrence
+
+Processing independent value heads in parallel on single-token CPU forwards
+raised median throughput to 17.60 tok/s, versus 15.27–15.32 tok/s in adjacent
+controls with fused CPU experts. The GDN stage averaged 12.7 ms, down from
+20.7–20.8 ms. All six greedy texts and printed top-five logits still matched.
+Set `QWEN4_CPU_PARALLEL_GDN=0` to reproduce the serial control.
+
 ## Not yet measured
 
 * Sustained Metal plug-in end-to-end throughput.

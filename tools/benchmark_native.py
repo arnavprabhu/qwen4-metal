@@ -33,9 +33,11 @@ def sample(config, model, prompt, idle_gpu):
         "--threads", str(config["threads"]), "--max-tokens", "8", *config["args"],
     ]
     environment = os.environ | {"QWEN4_PROFILE": "1"}
-    environment.pop("QWEN4_METAL_BATCH_Q8", None)
-    if config.get("metal_batch_q8"):
-        environment["QWEN4_METAL_BATCH_Q8"] = "1"
+    for option in ("metal_batch_q8", "metal_routed_moe", "cpu_routed_moe", "cpu_parallel_gdn"):
+        variable = "QWEN4_" + option.upper()
+        environment.pop(variable, None)
+        if option in config:
+            environment[variable] = "1" if config[option] else "0"
     process = subprocess.Popen(flags, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                env=environment)
     guard = MemoryGuard(process, config["memory_cap_gib"] * GIB, idle_gpu)
@@ -54,7 +56,8 @@ def sample(config, model, prompt, idle_gpu):
     first = re.search(r"^prefill: ([0-9.]+) ms", stdout, re.M)
     prompt_length = re.search(r"^prompt: (\d+) tokens:", stdout, re.M)
     answer = re.search(r"^text: \[(.*)\]\nstate after:", stdout, re.M | re.S)
-    if not prompt_length or not answer or not answer[1].strip() or not first:
+    top_logits = re.findall(r"^  step \d+ top5: (.+?) \| (\d+)", stdout, re.M)
+    if not prompt_length or not answer or not answer[1].strip() or not first or not top_logits:
         raise RuntimeError(f"Incomplete native result for {prompt!r}")
     remaining = int(prompt_length[1])
     stages = []
@@ -71,6 +74,7 @@ def sample(config, model, prompt, idle_gpu):
         "decode_forward_count": len(stages),
         "decode_forward_tps": 1000 / sum(per_stage.values()), "mean_stage_ms": per_stage,
         "digest": hashlib.sha256(answer[1].encode()).hexdigest(),
+        "top5_logit_digest": hashlib.sha256(repr(top_logits).encode()).hexdigest(),
         "peak_rss_plus_gpu_delta_gib": round(guard.peak / GIB, 2),
     }
 

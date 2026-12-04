@@ -87,7 +87,6 @@ void Engine::init(Model * model, const EngineOptions & opts) {
     tok_out_.assign((size_t) model_->config().n_head * model_->config().head_dim, 0.0f);
     tok_idxq_.assign((size_t) model_->config().idx_heads * model_->config().idx_dim, 0.0f);
     tok_z_.assign((size_t) model_->config().ssm_inner, 0.0f);
-    tok_delta_.assign((size_t) model_->config().ssm_state, 0.0f);
     const int conv_ch = 2 * model_->config().ssm_state * model_->config().ssm_groups +
                         model_->config().ssm_state * model_->config().ssm_dt_rank;
     tok_conv_.assign((size_t) conv_ch, 0.0f);
@@ -140,6 +139,10 @@ void Engine::init(Model * model, const EngineOptions & opts) {
             }
         }
     }
+    const char * routed_moe = std::getenv("QWEN4_CPU_ROUTED_MOE");
+    cpu_routed_moe_ = cpu_fast_ && !metal_enabled_ && (!routed_moe || std::strcmp(routed_moe, "0") != 0);
+    const char * gdn = std::getenv("QWEN4_CPU_PARALLEL_GDN");
+    parallel_gdn_decode_ = !metal_enabled_ && (!gdn || std::strcmp(gdn, "0") != 0);
 }
 
 void Engine::shutdown() {
@@ -488,7 +491,7 @@ void Engine::gdn_forward(SeqState & st, int il, const float * mixed, int T, floa
         }
 
         float * out = gdn_out_.data() + (size_t) t * value_dim;
-        for (int hv = 0; hv < HV; ++hv) {
+        const auto update_head = [&](int64_t hv) {
             const int hk = hv % HK;
             float * M = st.gdn[il].data() + (size_t) hv * K * K;
             const float decay = std::expf(gate[hv]);
@@ -502,16 +505,16 @@ void Engine::gdn_forward(SeqState & st, int il, const float * mixed, int T, floa
                 float dot = 0.0f;
                 for (int i = 0; i < K; ++i) dot += row[i] * kh[i];
                 const float d = (vh[j] - dot) * b;
-                tok_delta_[j] = d;
-            }
-            for (int j = 0; j < K; ++j) {
-                float * row = M + (size_t) j * K;
-                const float d = tok_delta_[j];
                 for (int i = 0; i < K; ++i) row[i] += d * kh[i];
-                float dot = 0.0f;
+                dot = 0.0f;
                 for (int i = 0; i < K; ++i) dot += row[i] * qh[i];
                 out[(size_t) hv * K + j] = dot / std::sqrt((float) K);
             }
+        };
+        if (parallel_gdn_decode_ && T == 1) {
+            pool_->parallel_for(HV, update_head);
+        } else {
+            for (int hv = 0; hv < HV; ++hv) update_head(hv);
         }
         // gated RMS over each v head, then sigmoid(z)
         for (int hv = 0; hv < HV; ++hv) {
@@ -713,6 +716,37 @@ void Engine::moe_forward(int il, const float * mixed, int T, float * out) {
         for (int e = 0; e < E; ++e) sg += mixed[(size_t) t * E + e] * gate_shexp[e];
         sg = sigmoidf(sg);
         for (int e = 0; e < E; ++e) out[(size_t) t * E + e] *= sg;
+    }
+
+    if (T == 1 && E == 2048 && c.n_ff_exp == 512 && c.n_expert == 256 &&
+        c.n_expert_used == 8 && (cpu_routed_moe_ || metal_plugin_moe_decode_available())) {
+        const auto & g = model_->info(p + "ffn_gate_exps.weight");
+        const auto & u = model_->info(p + "ffn_up_exps.weight");
+        const auto & d = model_->info(p + "ffn_down_exps.weight");
+        const auto shape_matches = [](const TensorInfo & t, unsigned in, unsigned rows) {
+            return t.n_dims == 3 && t.ne[0] == in && t.ne[1] == rows && t.ne[2] == 256;
+        };
+        if (shape_matches(g, 2048, 512) && shape_matches(u, 2048, 512) && shape_matches(d, 512, 2048)) {
+            const qwen4_moe_tensor tensors[] = {{g.type, g.data}, {u.type, u.data}, {d.type, d.data}};
+            uint32_t ids[8];
+            float weights[8];
+            size_t selected = 0;
+            for (int e = 0; e < c.n_expert; ++e) {
+                if (!expert_tokens_[e].empty()) {
+                    ids[selected] = e;
+                    weights[selected++] = expert_weights_[e][0];
+                }
+            }
+            if (selected == 8 &&
+                (cpu_routed_moe_ ? ggml_cpu_moe_decode(tensors, ids, weights, mixed, out, *pool_)
+                                 : metal_plugin_moe_decode(tensors, ids, weights, mixed, out))) {
+                for (const auto e : ids) {
+                    expert_tokens_[e].clear();
+                    expert_weights_[e].clear();
+                }
+                return;
+            }
+        }
     }
 
     // routed experts, grouped by expert so each weight block is read once

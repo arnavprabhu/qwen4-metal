@@ -3,6 +3,7 @@
 
 #include <dlfcn.h>
 #include <cstdio>
+#include <cstdlib>
 
 namespace qwen4 {
 
@@ -10,6 +11,7 @@ namespace {
 void * g_dl = nullptr;
 const qwen4_kernel_api * g_api = nullptr;
 qwen4_kernel_ctx * g_ctx = nullptr;
+qwen4_moe_decode_fn g_moe_decode = nullptr;
 std::string g_name;
 } // namespace
 
@@ -49,6 +51,9 @@ bool metal_plugin_load(const std::string & path, std::string & err) {
         return false;
     }
     g_api = api;
+    if (std::getenv("QWEN4_METAL_ROUTED_MOE")) {
+        g_moe_decode = reinterpret_cast<qwen4_moe_decode_fn>(::dlsym(g_dl, "qwen4_moe_decode"));
+    }
     g_name = api->name ? api->name : "metal";
     return true;
 }
@@ -57,6 +62,7 @@ void metal_plugin_unload() {
     if (g_api && g_ctx && g_api->destroy) g_api->destroy(g_ctx);
     g_ctx = nullptr;
     g_api = nullptr;
+    g_moe_decode = nullptr;
     g_name.clear();
     if (g_dl) { ::dlclose(g_dl); g_dl = nullptr; }
 }
@@ -69,6 +75,13 @@ bool metal_plugin_matmul(uint32_t type, const uint8_t * w, int64_t n_in, int64_t
                          const float * x, float * y, int64_t n_tokens) {
     if (!g_api || !g_api->matmul_q) return false;
     return g_api->matmul_q(g_ctx, type, w, n_in, n_out, x, y, n_tokens) == 0;
+}
+
+bool metal_plugin_moe_decode_available() { return g_moe_decode != nullptr; }
+
+bool metal_plugin_moe_decode(const qwen4_moe_tensor tensors[3], const uint32_t ids[8],
+                             const float weights[8], const float * input, float * output) {
+    return g_moe_decode && g_moe_decode(g_ctx, tensors, ids, weights, input, output) == 0;
 }
 
 } // namespace qwen4

@@ -1,7 +1,10 @@
 #include "qwen4/ggml_cpu_plugin.h"
 #include "qwen4/common.h"
+#include "qwen4/gguf.h"
 
 #include <atomic>
+#include <array>
+#include <cmath>
 #include <dlfcn.h>
 #include <cstring>
 
@@ -24,6 +27,15 @@ std::string g_name;
 
 constexpr size_t kQ8KBlockBytes = 292; // float d + 256 int8 + 32 int16
 constexpr size_t kQ8_0BlockBytes = 34; // half d + 32 int8
+
+vec_dot_fn k_dot(uint32_t type) {
+    switch (type) {
+        case 12: return g_dot_q4;
+        case 13: return g_dot_q5;
+        case 14: return g_dot_q6;
+        default: return nullptr;
+    }
+}
 
 bool load_one(const std::string & path, std::string & err) {
     void * dl = ::dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
@@ -92,15 +104,13 @@ bool ggml_cpu_matmul(uint32_t type, const uint8_t * w, int64_t n_in, int64_t n_o
     quantize_q8_K_fn qf = nullptr;
     int64_t block = 0;
     size_t q8_block_bytes = 0;
-    if (type == 12) { dot = g_dot_q4; qf = g_q8_K; block = 256; q8_block_bytes = kQ8KBlockBytes; }
-    else if (type == 13) { dot = g_dot_q5; qf = g_q8_K; block = 256; q8_block_bytes = kQ8KBlockBytes; }
-    else if (type == 14) { dot = g_dot_q6; qf = g_q8_K; block = 256; q8_block_bytes = kQ8KBlockBytes; }
+    if ((dot = k_dot(type))) { qf = g_q8_K; block = 256; q8_block_bytes = kQ8KBlockBytes; }
     else if (type == 8) { dot = g_dot_q8; qf = g_q8_0; block = 32; q8_block_bytes = kQ8_0BlockBytes; }
     else return false;
     if ((n_in % block) != 0) return false;
 
     const int64_t nblocks = n_in / block;
-    const size_t row_bytes = (size_t) nblocks * (type == 12 ? 144 : type == 13 ? 176 : type == 14 ? 210 : 34);
+    const size_t row_bytes = tensor_row_bytes(type, n_in);
     const size_t q8_row = (size_t) nblocks * q8_block_bytes;
     std::vector<uint8_t> q8((size_t) n_tokens * q8_row);
     for (int64_t t = 0; t < n_tokens; ++t) {
@@ -124,6 +134,54 @@ bool ggml_cpu_matmul(uint32_t type, const uint8_t * w, int64_t n_in, int64_t n_o
         return true;
     }
     pool.parallel_for(n_out, worker);
+    return true;
+}
+
+bool ggml_cpu_moe_decode(const qwen4_moe_tensor tensors[3], const uint32_t ids[8],
+                         const float weights[8], const float * input, float * output,
+                         ThreadPool & pool) {
+    constexpr int hidden = 2048;
+    constexpr int intermediate = 512;
+    constexpr int count = 8;
+    const auto gate_dot = k_dot(tensors[0].type);
+    const auto up_dot = k_dot(tensors[1].type);
+    const auto down_dot = k_dot(tensors[2].type);
+    if (!gate_dot || !up_dot || !down_dot) return false;
+
+    const auto gate_stride = tensor_row_bytes(tensors[0].type, hidden);
+    const auto up_stride = tensor_row_bytes(tensors[1].type, hidden);
+    const auto down_stride = tensor_row_bytes(tensors[2].type, intermediate);
+    const auto * gate = static_cast<const uint8_t *>(tensors[0].weights);
+    const auto * up = static_cast<const uint8_t *>(tensors[1].weights);
+    const auto * down = static_cast<const uint8_t *>(tensors[2].weights);
+    alignas(16) uint8_t input_q8[hidden / 256 * kQ8KBlockBytes];
+    std::array<float, count * intermediate> activation;
+    g_q8_K(input, input_q8, hidden);
+
+    pool.parallel_for(count * intermediate, [&](int64_t i) {
+        const size_t row = size_t(ids[i / intermediate]) * intermediate + i % intermediate;
+        float g, u;
+        gate_dot(hidden, &g, 0, gate + row * gate_stride, 0, input_q8, 0, 1);
+        up_dot(hidden, &u, 0, up + row * up_stride, 0, input_q8, 0, 1);
+        activation[i] = (g * (1.0f / (1.0f + std::expf(-g)))) * u;
+    });
+
+    constexpr size_t activation_stride = intermediate / 256 * kQ8KBlockBytes;
+    alignas(16) uint8_t activation_q8[count][activation_stride];
+    const uint8_t * down_expert[count];
+    for (int e = 0; e < count; ++e) {
+        g_q8_K(activation.data() + e * intermediate, activation_q8[e], intermediate);
+        down_expert[e] = down + size_t(ids[e]) * hidden * down_stride;
+    }
+    pool.parallel_for(hidden, [&](int64_t row) {
+        float value = output[row];
+        for (int e = 0; e < count; ++e) {
+            float d;
+            down_dot(intermediate, &d, 0, down_expert[e] + row * down_stride, 0, activation_q8[e], 0, 1);
+            value += weights[e] * d;
+        }
+        output[row] = value;
+    });
     return true;
 }
 
