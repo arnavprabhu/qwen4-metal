@@ -6,5 +6,6 @@
   "id": "native-cpu-parallel-gdn",
   "server": "engine/build/qwen4-forward-test",
   "cpu_routed_moe": true,
-  "cpu_parallel_gdn": true
+  "cpu_parallel_gdn": true,
+  "cpu_fused_hc": false
 }

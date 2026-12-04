@@ -143,6 +143,8 @@ void Engine::init(Model * model, const EngineOptions & opts) {
     cpu_routed_moe_ = cpu_fast_ && !metal_enabled_ && (!routed_moe || std::strcmp(routed_moe, "0") != 0);
     const char * gdn = std::getenv("QWEN4_CPU_PARALLEL_GDN");
     parallel_gdn_decode_ = !metal_enabled_ && (!gdn || std::strcmp(gdn, "0") != 0);
+    const char * hc = std::getenv("QWEN4_CPU_FUSED_HC");
+    fused_hc_decode_ = cpu_fast_ && !metal_enabled_ && (!hc || std::strcmp(hc, "0") != 0);
 }
 
 void Engine::shutdown() {
@@ -287,6 +289,11 @@ void Engine::hc_mix(const std::string & prefix, const float * res, int T, float 
         }
     }
 
+    if (fused_hc_decode_ && T == 1 && HC == 4 && E == 2048 && n_lo == 256 &&
+        up.type == 8 && up.n_in == n_lo && up.n_out == H) {
+        ggml_cpu_hc_up(up.data, lo_.data(), xn_.data(), mixed, *pool_);
+        return;
+    }
     quant::matmul(up.type, up.data, up.n_in, up.n_out, lo_.data(), hc_gate_.data(), T, *pool_);
     for (int t = 0; t < T; ++t) {
         float * m = mixed + (size_t) t * E;

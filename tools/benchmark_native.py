@@ -33,7 +33,7 @@ def sample(config, model, prompt, idle_gpu):
         "--threads", str(config["threads"]), "--max-tokens", "8", *config["args"],
     ]
     environment = os.environ | {"QWEN4_PROFILE": "1"}
-    for option in ("metal_batch_q8", "metal_routed_moe", "cpu_routed_moe", "cpu_parallel_gdn"):
+    for option in ("metal_batch_q8", "metal_routed_moe", "cpu_routed_moe", "cpu_parallel_gdn", "cpu_fused_hc"):
         variable = "QWEN4_" + option.upper()
         environment.pop(variable, None)
         if option in config:

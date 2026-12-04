@@ -135,6 +135,18 @@ controls with fused CPU experts. The GDN stage averaged 12.7 ms, down from
 20.7–20.8 ms. All six greedy texts and printed top-five logits still matched.
 Set `QWEN4_CPU_PARALLEL_GDN=0` to reproduce the serial control.
 
+## Hyper-connection mixing
+
+Fusing the Q8_0 up-projection, sigmoid and stream reduction lowered mean HC
+time from 14.19–14.31 ms to 11.86 ms. Median forward throughput rose from
+17.35–17.41 to 18.25 tok/s, with matching greedy texts and printed top-five
+logits on all six prompts. The fused operation is enabled for supported
+single-token CPU forwards. Set `QWEN4_CPU_FUSED_HC=0` for the control.
+
+The default launcher served six 32-token streams at a median 18.49 tok/s
+and 1.96 s to first text. Each stream matched its non-streaming response.
+This check used the default 16,384-token context and eight worker threads.
+
 ## Not yet measured
 
 * Sustained Metal plug-in end-to-end throughput.

@@ -185,4 +185,24 @@ bool ggml_cpu_moe_decode(const qwen4_moe_tensor tensors[3], const uint32_t ids[8
     return true;
 }
 
+void ggml_cpu_hc_up(const uint8_t * weights, const float * low_rank, const float * normalized,
+                   float * mixed, ThreadPool & pool) {
+    constexpr int rank = 256;
+    constexpr int hidden = 2048;
+    constexpr int streams = 4;
+    constexpr size_t q8_bytes = rank / 32 * kQ8_0BlockBytes;
+    alignas(16) uint8_t input_q8[q8_bytes];
+    g_q8_0(low_rank, input_q8, rank);
+    pool.parallel_for(hidden, [&](int64_t feature) {
+        float sum = 0;
+        for (int s = 0; s < streams; ++s) {
+            const size_t row = size_t(s) * hidden + feature;
+            float gate;
+            g_dot_q8(rank, &gate, 0, weights + row * q8_bytes, 0, input_q8, 0, 1);
+            sum += normalized[row] * (1.0f / (1.0f + std::expf(-gate)));
+        }
+        mixed[feature] = sum * (1.0f / float(streams));
+    });
+}
+
 } // namespace qwen4

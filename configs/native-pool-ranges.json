@@ -8,5 +8,6 @@
   "id": "native-pool-ranges",
   "server": "engine/build/qwen4-forward-test",
   "cpu_routed_moe": false,
-  "cpu_parallel_gdn": false
+  "cpu_parallel_gdn": false,
+  "cpu_fused_hc": false
 }

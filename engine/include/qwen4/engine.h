@@ -138,6 +138,7 @@ private:
     bool cpu_fast_ = false;
     bool cpu_routed_moe_ = false;
     bool parallel_gdn_decode_ = false;
+    bool fused_hc_decode_ = false;
 
     void ensure_scratch(int T);
     void hc_mix(const std::string & prefix, const float * res, int T, float * mixed, float * inject, bool head = false);
