@@ -1,0 +1,60 @@
+{
+  "config": {
+    "id": "omlx-oq4e-085",
+    "repository": "mlx-community/Qwen4-35B-A3B-oQ4e-mtp",
+    "model_revision": "1818a053e7a73515b84be7661dd628c4db7e375f",
+    "omlx_version": "0.8.5",
+    "directory": "~/.omlx/models/mlx-community/Qwen4-35B-A3B-oQ4e-mtp",
+    "prompt_lengths": [
+      1024,
+      4096
+    ],
+    "generation_length": 64,
+    "batch_sizes": [
+      2
+    ]
+  },
+  "timestamp": "2026-12-03T21:20:44.467849-06:00",
+  "gpu_idle_pct": [
+    43,
+    0,
+    0,
+    0,
+    10,
+    0,
+    0,
+    0,
+    19
+  ],
+  "events": [
+    {
+      "type": "progress",
+      "phase": "load",
+      "message": "Loading Qwen4-35B-A3B-oQ4e-mtp...",
+      "current": 0,
+      "total": 3
+    },
+    {
+      "type": "error",
+      "message": "Model 'Qwen4-35B-A3B-oQ4e-mtp' failed to load: The repository ~/.omlx/models/mlx-community/Qwen4-35B-A3B-oQ4e-mtp contains custom code which must be executed to correctly load the model. You can inspect the repository content at ~/.omlx/models/mlx-community/Qwen4-35B-A3B-oQ4e-mtp .\n You can inspect the repository content at https://hf.co/~/.omlx/models/mlx-community/Qwen4-35B-A3B-oQ4e-mtp.\nPlease pass the argument `trust_remote_code=True` to allow custom code to be run.. Reload models after fixing the files to retry."
+    }
+  ],
+  "result": {
+    "bench_id": "bench-5dc37d3972a9",
+    "status": "error",
+    "context_profile": "code_python",
+    "results": [],
+    "error": "Model 'Qwen4-35B-A3B-oQ4e-mtp' failed to load: The repository ~/.omlx/models/mlx-community/Qwen4-35B-A3B-oQ4e-mtp contains custom code which must be executed to correctly load the model. You can inspect the repository content at ~/.omlx/models/mlx-community/Qwen4-35B-A3B-oQ4e-mtp .\n You can inspect the repository content at https://hf.co/~/.omlx/models/mlx-community/Qwen4-35B-A3B-oQ4e-mtp.\nPlease pass the argument `trust_remote_code=True` to allow custom code to be run.. Reload models after fixing the files to retry.",
+    "upload_state": {
+      "phase": "idle",
+      "results": [],
+      "total": 0,
+      "success_count": 0,
+      "failed_count": 0,
+      "owner_hash": null,
+      "skipped_reason": null,
+      "skipped_features": [],
+      "feature_flags": []
+    }
+  }
+}

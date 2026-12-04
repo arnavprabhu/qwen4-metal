@@ -1,0 +1,15 @@
+{
+  "id": "omlx-oq4e-085",
+  "repository": "mlx-community/Qwen4-35B-A3B-oQ4e-mtp",
+  "model_revision": "1818a053e7a73515b84be7661dd628c4db7e375f",
+  "omlx_version": "0.8.5",
+  "directory": "~/.omlx/models/mlx-community/Qwen4-35B-A3B-oQ4e-mtp",
+  "prompt_lengths": [
+    1024,
+    4096
+  ],
+  "generation_length": 64,
+  "batch_sizes": [
+    2
+  ]
+}

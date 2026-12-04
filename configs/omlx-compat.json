@@ -2,7 +2,7 @@
   "id": "omlx-oq4e-compat",
   "repository": "mlx-community/Qwen4-35B-A3B-oQ4e-mtp",
   "model_revision": "1818a053e7a73515b84be7661dd628c4db7e375f",
-  "omlx_version": "0.8.5rc2",
+  "omlx_version": "0.8.5",
   "directory": "~/.omlx/models/mlx-community/Qwen4-35B-A3B-oQ4e-mtp-Qwen4Exp-compat",
   "prompt_lengths": [
     1024,

@@ -1,0 +1,426 @@
+{
+  "config": {
+    "id": "omlx-oq4e-085-mtp",
+    "repository": "mlx-community/Qwen4-35B-A3B-oQ4e-mtp",
+    "model_revision": "1818a053e7a73515b84be7661dd628c4db7e375f",
+    "omlx_version": "0.8.5",
+    "directory": "~/.omlx/models/mlx-community/Qwen4-35B-A3B-oQ4e-mtp",
+    "prompt_lengths": [
+      1024,
+      4096
+    ],
+    "generation_length": 64,
+    "batch_sizes": [
+      2
+    ],
+    "mtp_enabled": true,
+    "tokenizer": "Qwen4 tiktoken processor from the pinned model"
+  },
+  "timestamp": "2026-12-03T21:22:29.152625-06:00",
+  "gpu_idle_pct": [
+    35,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "events": [
+    {
+      "type": "progress",
+      "phase": "load",
+      "message": "Loading Qwen4-35B-A3B-oQ4e-mtp...",
+      "current": 0,
+      "total": 3
+    },
+    {
+      "type": "progress",
+      "phase": "warmup",
+      "message": "Warming up (JIT compile)...",
+      "current": 0,
+      "total": 3
+    },
+    {
+      "type": "progress",
+      "phase": "single",
+      "message": "Single: pp1024/tg64",
+      "current": 1,
+      "total": 3
+    },
+    {
+      "type": "result",
+      "data": {
+        "test_type": "single",
+        "pp": 1024,
+        "tg": 64,
+        "ttft_ms": 2186.5,
+        "tpot_ms": 21.51,
+        "gen_tps": 47.2,
+        "processing_tps": 468.3,
+        "e2e_latency_s": 3.543,
+        "total_throughput": 307.1,
+        "peak_memory_bytes": 36346868582,
+        "prompt_tokens": 1024,
+        "completion_tokens": 64,
+        "cached_tokens": 0,
+        "system_metrics": {
+          "sample_count": 13,
+          "interval_s": 0.25,
+          "cpu": {
+            "total_avg": 10.7,
+            "total_max": 17.0,
+            "p_avg": 16.2,
+            "e_avg": 7.9
+          },
+          "memory": {
+            "phys_footprint_peak": 34.48,
+            "mlx_active_peak": 33.7,
+            "mlx_cache_peak": 0.19,
+            "system_used_peak": 46.32,
+            "system_wired_peak": 38.42,
+            "total_ram": 64
+          },
+          "gpu": {
+            "util_avg": 55.4,
+            "util_max": 100.0
+          },
+          "thermal": {
+            "start": 0,
+            "max": 0
+          }
+        }
+      }
+    },
+    {
+      "type": "progress",
+      "phase": "single",
+      "message": "Single: pp4096/tg64",
+      "current": 2,
+      "total": 3
+    },
+    {
+      "type": "result",
+      "data": {
+        "test_type": "single",
+        "pp": 4096,
+        "tg": 64,
+        "ttft_ms": 3272.2,
+        "tpot_ms": 30.97,
+        "gen_tps": 32.8,
+        "processing_tps": 1251.7,
+        "e2e_latency_s": 5.225,
+        "total_throughput": 796.2,
+        "peak_memory_bytes": 36882863896,
+        "prompt_tokens": 4096,
+        "completion_tokens": 64,
+        "cached_tokens": 0,
+        "system_metrics": {
+          "sample_count": 21,
+          "interval_s": 0.25,
+          "cpu": {
+            "total_avg": 7.8,
+            "total_max": 16.4,
+            "p_avg": 14.4,
+            "e_avg": 4.6
+          },
+          "memory": {
+            "phys_footprint_peak": 35.55,
+            "mlx_active_peak": 34.35,
+            "mlx_cache_peak": 1.2,
+            "system_used_peak": 46.94,
+            "system_wired_peak": 38.29,
+            "total_ram": 64
+          },
+          "gpu": {
+            "util_avg": 61.7,
+            "util_max": 100.0
+          },
+          "thermal": {
+            "start": 0,
+            "max": 0
+          }
+        }
+      }
+    },
+    {
+      "type": "progress",
+      "phase": "batch",
+      "message": "Batch 2x: pp1024/tg64",
+      "current": 3,
+      "total": 3
+    },
+    {
+      "type": "result",
+      "data": {
+        "test_type": "batch",
+        "pp": 1024,
+        "tg": 64,
+        "pp_tps": 2039.0,
+        "tg_tps": 44.6,
+        "avg_ttft_ms": 913.6,
+        "e2e_latency_s": 3.808,
+        "peak_memory_bytes": 36611283780,
+        "total_gen_tokens": 128,
+        "batch_size": 2,
+        "system_metrics": {
+          "sample_count": 15,
+          "interval_s": 0.25,
+          "cpu": {
+            "total_avg": 20.0,
+            "total_max": 63.1,
+            "p_avg": 33.6,
+            "e_avg": 13.3
+          },
+          "memory": {
+            "phys_footprint_peak": 34.81,
+            "mlx_active_peak": 34.03,
+            "mlx_cache_peak": 0.65,
+            "system_used_peak": 46.5,
+            "system_wired_peak": 37.32,
+            "total_ram": 64
+          },
+          "gpu": {
+            "util_avg": 71.3,
+            "util_max": 100.0
+          },
+          "thermal": {
+            "start": 0,
+            "max": 0
+          }
+        }
+      }
+    },
+    {
+      "type": "progress",
+      "phase": "cleanup",
+      "message": "Unloading Qwen4-35B-A3B-oQ4e-mtp...",
+      "current": 3,
+      "total": 3
+    },
+    {
+      "type": "done",
+      "summary": {
+        "model_id": "Qwen4-35B-A3B-oQ4e-mtp",
+        "context_profile": "code_python",
+        "total_time": 21.7,
+        "total_tests": 3
+      }
+    },
+    {
+      "type": "upload_skipped",
+      "reason": "custom_generation_length",
+      "features": [
+        {
+          "key": "lightning_mtp",
+          "label": "Lightning MTP"
+        }
+      ]
+    },
+    {
+      "type": "openai_chat",
+      "data": {
+        "samples": [
+          {
+            "prompt_tokens": 52,
+            "completion_tokens": 64,
+            "ttft_ms": 286.56866699748207,
+            "wall_ms": 986.1743750007008,
+            "decode_tps": 90.09899627150793,
+            "digest": "41775293df62e69bed0b3039612cd9b3dda7a2aa72a1f332022cac8e362e1aca",
+            "preview": "The phases of the Moon repeat in a predictable cycle because of the continuous, geometric relationsh"
+          },
+          {
+            "prompt_tokens": 48,
+            "completion_tokens": 64,
+            "ttft_ms": 168.908375002502,
+            "wall_ms": 1011.6580419999082,
+            "decode_tps": 74.78522617847929,
+            "digest": "99da812fc6dc7961c874e79d161a47c9e45172a695800324a445ca1e618e0c37",
+            "preview": "A city looking to redesign its public library for visitors with limited mobility should begin by rei"
+          },
+          {
+            "prompt_tokens": 51,
+            "completion_tokens": 64,
+            "ttft_ms": 170.9510410000803,
+            "wall_ms": 1047.1540409998852,
+            "decode_tps": 71.93139454878539,
+            "digest": "404f5a61af972c69e8e38acc2e1362891310a8f359e7c87f560d4b5a677f13e4",
+            "preview": "**The Unnamed Specimen**\n\nDr. Maren Okafor noticed the plant only because it was dying. A pane of th"
+          },
+          {
+            "prompt_tokens": 49,
+            "completion_tokens": 64,
+            "ttft_ms": 171.5277920011431,
+            "wall_ms": 855.3683339996496,
+            "decode_tps": 92.17126425120753,
+            "digest": "f60ed5e59ad6daca06b1c4e934fe87bea1cab281760474b09ffaae71a1a2ddec",
+            "preview": "A rainbow appears at a specific angle\u2014approximately 42 degrees from the antisolar point for the prim"
+          },
+          {
+            "prompt_tokens": 48,
+            "completion_tokens": 64,
+            "ttft_ms": 175.28095799934817,
+            "wall_ms": 896.6759169998113,
+            "decode_tps": 87.37909015458821,
+            "digest": "54f04fb7e7f8b7aeaa7ba0bf159840770c7c297096d170cdaa0aa67d94e7c214",
+            "preview": "# Lesson Plan: Recognizing Common Logical Fallacies\n\n**Objective:** By the end of this lesson, stude"
+          },
+          {
+            "prompt_tokens": 48,
+            "completion_tokens": 64,
+            "ttft_ms": 173.62649999995483,
+            "wall_ms": 968.2112080045044,
+            "decode_tps": 79.32332589616801,
+            "digest": "4900792c5c1d26d77a07816b24848b3dcc7d446c1b047762da1d63a084f37f43",
+            "preview": "# Planning a Long Train Journey Through Unfamiliar Cities\n\nStart by mapping your route on a platform"
+          }
+        ],
+        "median_decode_tps": 83.35120802537811,
+        "median_ttft_ms": 172.57714600054896,
+        "concurrent_tokens_per_second": 85.82180242535978
+      }
+    }
+  ],
+  "result": {
+    "bench_id": "bench-e58e835836ce",
+    "status": "completed",
+    "context_profile": "code_python",
+    "results": [
+      {
+        "test_type": "single",
+        "pp": 1024,
+        "tg": 64,
+        "ttft_ms": 2186.5,
+        "tpot_ms": 21.51,
+        "gen_tps": 47.2,
+        "processing_tps": 468.3,
+        "e2e_latency_s": 3.543,
+        "total_throughput": 307.1,
+        "peak_memory_bytes": 36346868582,
+        "prompt_tokens": 1024,
+        "completion_tokens": 64,
+        "cached_tokens": 0,
+        "system_metrics": {
+          "sample_count": 13,
+          "interval_s": 0.25,
+          "cpu": {
+            "total_avg": 10.7,
+            "total_max": 17.0,
+            "p_avg": 16.2,
+            "e_avg": 7.9
+          },
+          "memory": {
+            "phys_footprint_peak": 34.48,
+            "mlx_active_peak": 33.7,
+            "mlx_cache_peak": 0.19,
+            "system_used_peak": 46.32,
+            "system_wired_peak": 38.42,
+            "total_ram": 64
+          },
+          "gpu": {
+            "util_avg": 55.4,
+            "util_max": 100.0
+          },
+          "thermal": {
+            "start": 0,
+            "max": 0
+          }
+        }
+      },
+      {
+        "test_type": "single",
+        "pp": 4096,
+        "tg": 64,
+        "ttft_ms": 3272.2,
+        "tpot_ms": 30.97,
+        "gen_tps": 32.8,
+        "processing_tps": 1251.7,
+        "e2e_latency_s": 5.225,
+        "total_throughput": 796.2,
+        "peak_memory_bytes": 36882863896,
+        "prompt_tokens": 4096,
+        "completion_tokens": 64,
+        "cached_tokens": 0,
+        "system_metrics": {
+          "sample_count": 21,
+          "interval_s": 0.25,
+          "cpu": {
+            "total_avg": 7.8,
+            "total_max": 16.4,
+            "p_avg": 14.4,
+            "e_avg": 4.6
+          },
+          "memory": {
+            "phys_footprint_peak": 35.55,
+            "mlx_active_peak": 34.35,
+            "mlx_cache_peak": 1.2,
+            "system_used_peak": 46.94,
+            "system_wired_peak": 38.29,
+            "total_ram": 64
+          },
+          "gpu": {
+            "util_avg": 61.7,
+            "util_max": 100.0
+          },
+          "thermal": {
+            "start": 0,
+            "max": 0
+          }
+        }
+      },
+      {
+        "test_type": "batch",
+        "pp": 1024,
+        "tg": 64,
+        "pp_tps": 2039.0,
+        "tg_tps": 44.6,
+        "avg_ttft_ms": 913.6,
+        "e2e_latency_s": 3.808,
+        "peak_memory_bytes": 36611283780,
+        "total_gen_tokens": 128,
+        "batch_size": 2,
+        "system_metrics": {
+          "sample_count": 15,
+          "interval_s": 0.25,
+          "cpu": {
+            "total_avg": 20.0,
+            "total_max": 63.1,
+            "p_avg": 33.6,
+            "e_avg": 13.3
+          },
+          "memory": {
+            "phys_footprint_peak": 34.81,
+            "mlx_active_peak": 34.03,
+            "mlx_cache_peak": 0.65,
+            "system_used_peak": 46.5,
+            "system_wired_peak": 37.32,
+            "total_ram": 64
+          },
+          "gpu": {
+            "util_avg": 71.3,
+            "util_max": 100.0
+          },
+          "thermal": {
+            "start": 0,
+            "max": 0
+          }
+        }
+      }
+    ],
+    "error": null,
+    "upload_state": {
+      "phase": "skipped",
+      "results": [],
+      "total": 0,
+      "success_count": 0,
+      "failed_count": 0,
+      "owner_hash": null,
+      "skipped_reason": "custom_generation_length",
+      "skipped_features": [],
+      "feature_flags": []
+    }
+  }
+}
