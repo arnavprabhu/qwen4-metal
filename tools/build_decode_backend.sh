@@ -8,6 +8,8 @@ revision=59b716523f1ba73be12a9f0f51eb4c072b7fa523
 if [ ! -d "$source_dir/.git" ]; then
     mkdir -p "$source_dir"
     git -C "$source_dir" init -q
+fi
+if ! git -C "$source_dir" rev-parse --verify HEAD >/dev/null 2>&1; then
     upstream=https://github.com/ggml-org/llama.cpp.git
     if git -C "$root/.build/llama-ref" cat-file -e "$revision^{commit}" 2>/dev/null; then
         upstream="$root/.build/llama-ref"

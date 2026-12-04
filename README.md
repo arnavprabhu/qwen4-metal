@@ -5,16 +5,28 @@ This project targets the Unsloth `Qwen4-35B-A3B-UD-Q4_K_XL` checkpoint already d
 ## Fast GGUF serving
 
 ```sh
-./tools/fetch_reference.sh
+./tools/build_decode_backend.sh
 python3 tools/serve.py
 ```
 
-The launcher binds `127.0.0.1:18124`. Use the base URL `http://127.0.0.1:18124/v1` and model ID `Qwen4-35B-A3B-UD-Q4_K_XL`. The 8,192-token configuration is intended for one simultaneous request. To use two simultaneous requests with 8,192 tokens each, start with `python3 tools/serve.py --config configs/llama-mtp-2-concurrent.json`.
+The launcher binds `127.0.0.1:18124`. Use the base URL `http://127.0.0.1:18124/v1` and model ID `Qwen4-35B-A3B-UD-Q4_K_XL`. The 8,192-token configuration is intended for one simultaneous request. The backend uses a cache-only draft graph for short MTP catch-up batches and a GPU argmax that returns the proposed token ID.
+
+For the original backend or two simultaneous 8,192-token requests, download the pinned binary with `./tools/fetch_reference.sh`. Launch either `configs/mtp-2.json` or `configs/llama-mtp-2-concurrent.json` with `python3 tools/serve.py --config`.
 
 Run the controlled throughput and 8K API checks with:
 
 ```sh
-python3 tools/benchmark.py configs/mtp-2.json --gate --chat --code-corpus
+python3 tools/benchmark.py best-config.json --gate --chat --code-corpus
+```
+
+## Lower-precision GPU decode
+
+The Q4-dense variant re-quantizes selected Q8_0 projections in a separate GGUF. The Q4-dense-head variant also re-quantizes the vocabulary projection shared by the target and draft. The generated model manifest records each changed tensor and the file SHA-256. Both variants can change generated text.
+
+```sh
+./tools/fetch_reference.sh
+python3 tools/build_decode_quant.py --output-head
+python3 tools/serve.py --config configs/qwen4-metal-mtp-2-q4-dense-head.json
 ```
 
 ## Standalone runtime and Metal kernels
