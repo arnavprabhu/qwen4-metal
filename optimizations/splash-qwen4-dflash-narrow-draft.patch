@@ -1,0 +1,26 @@
+diff --git a/runtime/model/ModelDescriptor.mm b/runtime/model/ModelDescriptor.mm
+index aeef0ba..e4079a6 100644
+--- a/runtime/model/ModelDescriptor.mm
++++ b/runtime/model/ModelDescriptor.mm
+@@ -16,6 +16,7 @@
+ #include <algorithm>
+ #include <cmath>
+ #include <cstdint>
++#include <cstdlib>
+ #include <initializer_list>
+ #include <numeric>
+ #include <optional>
+@@ -1098,6 +1099,13 @@ bool ModelDescriptor::valid() const noexcept {
+ ModelDescriptor servedFor(ModelDescriptor model, uint32_t contextTokens) {
+   if (model.ropeScaling.yarn())
+     throw std::invalid_argument("the target's RoPE is already scaled");
++  // Limit only the speculative head. The target still verifies from its full
++  // vocabulary, and the draft falls back when recent tokens leave the subset.
++  if (std::getenv("QWEN4_DFLASH_NARROW_DRAFT")) {
++    auto *layout = std::get_if<Qwen4ExpLayout>(&model.target);
++    if (layout && layout->draftReadsNextMix)
++      layout->draftVocabulary.leading = 98'304;
++  }
+   std::visit(
+       [&](const auto &layout) {
+         if (contextTokens <= layout.nativeContextTokens)

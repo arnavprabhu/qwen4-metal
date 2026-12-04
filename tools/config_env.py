@@ -14,6 +14,7 @@ _OPTIONS = {
     "qsa_full_pool_mask": "QWEN4_QSA_FULL_POOL_MASK",
     "mtp_draft_argmax": "QWEN4_MTP_DRAFT_ARGMAX",
     "dflash_next_mix": "QWEN4_DFLASH_NEXT_MIX",
+    "dflash_narrow_draft": "QWEN4_DFLASH_NARROW_DRAFT",
 }
 
 
