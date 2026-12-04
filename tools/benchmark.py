@@ -297,9 +297,12 @@ def run(config, *, gate, smoke, chat_eval, code_eval):
     start = time.monotonic()
     environment = os.environ.copy()
     environment.pop("QWEN4_MTP_HEAD_ROWS", None)
+    environment.pop("QWEN4_MTP_FIRST_DRAFT_CONTINUE_P", None)
     environment.pop("LLAMA_MOE_DECODE", None)
     if "mtp_head_rows" in config:
         environment["QWEN4_MTP_HEAD_ROWS"] = str(config["mtp_head_rows"])
+    if "mtp_first_draft_continue_p" in config:
+        environment["QWEN4_MTP_FIRST_DRAFT_CONTINUE_P"] = str(config["mtp_first_draft_continue_p"])
     if config.get("fused_moe"):
         environment["LLAMA_MOE_DECODE"] = "1"
     with log_path.open("w") as log:
