@@ -25,8 +25,8 @@ def bind(library, name, result, *args):
     return function
 
 
-def model_paths(directory=None):
-    manifest = json.loads(MANIFEST.read_text())
+def model_paths(directory=None, manifest_path=MANIFEST):
+    manifest = json.loads(Path(manifest_path).read_text())
     folder = Path(directory or manifest["directory"]).expanduser()
     paths = []
     for shard in manifest["shards"]:

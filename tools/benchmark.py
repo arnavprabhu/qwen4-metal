@@ -7,7 +7,6 @@ from datetime import datetime
 import fcntl
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import signal
@@ -19,6 +18,7 @@ import time
 import urllib.error
 import urllib.request
 
+from config_env import backend_environment
 from inspect_gguf import ROOT, model_paths
 
 GIB = 1024 ** 3
@@ -272,7 +272,7 @@ def qualify_chat(port):
 
 
 def run(config, *, gate, smoke, chat_eval, code_eval):
-    _, shards = model_paths()
+    _, shards = model_paths(manifest_path=ROOT / config.get("model_manifest", "configs/model.json"))
     model = shards[0][0]
     profile, idle, idle_gpu = preflight()
     port = config["port"]
@@ -295,19 +295,7 @@ def run(config, *, gate, smoke, chat_eval, code_eval):
     log_path = RESULTS / f"{stamp}-{config['id']}.log"
     result["server_log"] = log_path.name
     start = time.monotonic()
-    environment = os.environ.copy()
-    environment.pop("QWEN4_MTP_HEAD_ROWS", None)
-    environment.pop("QWEN4_MTP_FIRST_DRAFT_CONTINUE_P", None)
-    environment.pop("LLAMA_MOE_DECODE", None)
-    environment.pop("GGML_METAL_TENSOR_DISABLE", None)
-    if "mtp_head_rows" in config:
-        environment["QWEN4_MTP_HEAD_ROWS"] = str(config["mtp_head_rows"])
-    if "mtp_first_draft_continue_p" in config:
-        environment["QWEN4_MTP_FIRST_DRAFT_CONTINUE_P"] = str(config["mtp_first_draft_continue_p"])
-    if config.get("fused_moe"):
-        environment["LLAMA_MOE_DECODE"] = "1"
-    if config.get("metal_tensor_disabled"):
-        environment["GGML_METAL_TENSOR_DISABLE"] = "1"
+    environment = backend_environment(config)
     with log_path.open("w") as log:
         server = subprocess.Popen(flags, cwd=ROOT, env=environment, stdout=log, stderr=log)
         guard = MemoryGuard(server, config["memory_cap_gib"] * GIB, idle_gpu)

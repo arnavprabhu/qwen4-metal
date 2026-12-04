@@ -7,13 +7,14 @@ import os
 from pathlib import Path
 import sys
 
+from config_env import backend_environment
 from inspect_gguf import ROOT, model_paths
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=ROOT / "best-config.json")
-    parser.add_argument("--model-dir", help="Directory with both pinned GGUF shards")
+    parser.add_argument("--model-dir", help="Override the directory with the configured GGUF files")
     parser.add_argument("--port", type=int, help="Override the loopback port")
     args = parser.parse_args()
     port = args.port
@@ -21,21 +22,15 @@ def main():
         parser.error("--port must be between 1 and 65535")
     try:
         config = json.loads(args.config.read_text())
-        _, shards = model_paths(args.model_dir)
+        _, shards = model_paths(args.model_dir, ROOT / config.get("model_manifest", "configs/model.json"))
         executable = ROOT / Path(config["server"]).expanduser()
         if not executable.is_file():
             raise ValueError(f"Missing executable {executable}. See the corresponding build command in README.md")
-        environment = os.environ.copy()
-        environment.pop("QWEN4_MTP_HEAD_ROWS", None)
-        environment.pop("LLAMA_MOE_DECODE", None)
-        if "mtp_head_rows" in config:
-            environment["QWEN4_MTP_HEAD_ROWS"] = str(config["mtp_head_rows"])
-        if config.get("fused_moe"):
-            environment["LLAMA_MOE_DECODE"] = "1"
+        environment = backend_environment(config)
         flags = [
             str(executable), "--model", str(shards[0][0]), "--host", "127.0.0.1",
             "--port", str(port or config["port"]), "--ctx-size", str(config["context"]),
-            "--parallel", str(config["parallel"]), "--alias", "Qwen4-35B-A3B-UD-Q4_K_XL",
+            "--parallel", str(config["parallel"]), "--alias", config.get("model_alias", "Qwen4-35B-A3B-UD-Q4_K_XL"),
             *config["args"],
         ]
         os.execve(executable, flags, environment)

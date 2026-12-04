@@ -1,0 +1,74 @@
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -746,6 +746,37 @@
+         mctx->get_idx()->set_input_k_idxs(k_idxs, ubatch);
+         mctx->set_input_kpool(pool_cells, pool_idxs, pool_mask, tail_idxs, nullptr, new_pool_idxs, new_pool_rep,
+                               ubatch, new_pool_pos);
++        if (full_mask) {
++            GGML_ASSERT(ggml_backend_buffer_is_host(full_mask->buffer));
++            const auto * visibility = static_cast<const ggml_fp16_t *>(pool_mask->data);
++            const auto * cells = static_cast<const int32_t *>(pool_idxs->data);
++            const auto * tail = static_cast<const int32_t *>(tail_idxs->data);
++            const int64_t n_pool = pool_cells->ne[0];
++            const auto fill = [&](auto * data, auto masked) {
++                for (uint32_t token = 0; token < ubatch->n_tokens; ++token) {
++                    auto * row = data + (size_t) token*n_kv;
++                    std::fill_n(row, n_kv, masked);
++                    for (int64_t pool = 0; pool < n_pool; ++pool) {
++                        if (visibility[token*n_pool + pool] == 0) {
++                            for (uint32_t member = 0; member < kpool; ++member) {
++                                row[cells[pool*kpool + member]] = 0;
++                            }
++                        }
++                    }
++                    for (uint32_t member = 0; member < kpool - 1; ++member) {
++                        const int32_t cell = tail[token*(kpool - 1) + member];
++                        if (cell < (int32_t) n_kv) {
++                            row[cell] = 0;
++                        }
++                    }
++                }
++            };
++            if (full_mask->type == GGML_TYPE_F16) {
++                fill(static_cast<ggml_fp16_t *>(full_mask->data), ggml_fp32_to_fp16(-INFINITY));
++            } else {
++                fill(static_cast<float *>(full_mask->data), -INFINITY);
++            }
++        }
+     }
+ 
+     bool can_reuse(const llm_graph_params & params) override {
+@@ -774,6 +805,7 @@
+     ggml_tensor * pool_idxs     = nullptr; // I32 [kpool, n_pool]  member cells per block, n_kv sentinel for the padded blocks
+     ggml_tensor * pool_mask     = nullptr; // F16 [n_pool, n_tokens]
+     ggml_tensor * tail_idxs     = nullptr; // I32 [kpool - 1, n_tokens]
++    ggml_tensor * full_mask     = nullptr; // when every visible pool fits, reuse one mask for all layers
+     ggml_tensor * new_pool_idxs = nullptr; // I32 [kpool, n_new]   members of the blocks to re-pool this ubatch
+     ggml_tensor * new_pool_flat = nullptr; // I32 [kpool*n_new]    view of new_pool_idxs, shared by the QSA layers
+     ggml_tensor * new_pool_rep  = nullptr; // I64 [n_new]          cell to write each new pooled key into
+@@ -816,6 +848,14 @@
+     // the top blocks plus the tail
+     inp->n_sel = kpool*std::min<uint32_t>(n_pool, hparams.indexer_top_k / kpool) + kpool - 1;
+ 
++    static const bool full_pool_mask = std::getenv("QWEN4_QSA_FULL_POOL_MASK") != nullptr;
++    if (full_pool_mask && n_tokens <= 3 && n_pool <= hparams.indexer_top_k / kpool &&
++            !qwen4exp_mtp_cache_only(cparams, n_tokens, n_outputs)) {
++        const ggml_type mask_type = cparams.flash_attn ? GGML_TYPE_F16 : GGML_TYPE_F32;
++        inp->full_mask = ggml_new_tensor_2d(ctx0, mask_type, inp->n_kv, n_tokens);
++        ggml_set_input(inp->full_mask);
++    }
++
+     inp->new_pool_idxs = ggml_new_tensor_2d(ctx0, GGML_TYPE_I32, kpool, inp->n_new);
+     ggml_set_input(inp->new_pool_idxs);
+     // one view for all layers: each view of a host input is a separate upload
+@@ -881,6 +921,9 @@
+     ggml_build_forward_expand(gf, kpool_cache.scatter_pooled(pooled_new, inp_kpool->new_pool_rep));
+     if (qwen4exp_mtp_cache_only(cparams, n_tokens, n_outputs)) {
+         return nullptr;
++    }
++    if (inp_kpool->full_mask) {
++        return inp_kpool->full_mask;
+     }
+     ggml_tensor * pooled = kpool_cache.gather_pooled(inp_kpool->pool_cells);
+     pooled = ggml_reshape_3d(ctx0, pooled, idx_dim, 1, n_pool);

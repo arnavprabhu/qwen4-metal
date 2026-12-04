@@ -1,0 +1,167 @@
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -14,6 +14,7 @@
+ #include <cassert>
+ #include <cmath>
+ #include <cstring>
++#include <cstdlib>
+ #include <fstream>
+ #include <iomanip>
+ #include <map>
+@@ -1935,6 +1936,7 @@
+     std::vector<llama_sampler *> backend_chains;
+ 
+     int32_t n_embd = 0;
++    bool backend_greedy_token = false;
+ 
+     // One MTP draft driver, three modes (set once in the ctor):
+     //   is_mem_shared (gemma4): shares the target KV, runs all heads in one graph.
+@@ -2001,12 +2003,15 @@
+             s.reset(common_sampler_init(llama_get_model(ctx_dft), sparams));
+         }
+ 
++        backend_greedy_token = std::getenv("QWEN4_MTP_DRAFT_ARGMAX") &&
++                !this->params.probabilistic && this->params.p_min == 0.0f;
++
+         // offload draft sampling to the backend
+         backend_chains.assign(n_seq, nullptr);
+         if (this->params.backend_sampling) {
+             for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
+                 llama_sampler * chain = llama_sampler_chain_init(llama_sampler_chain_default_params());
+-                llama_sampler_chain_add(chain, llama_sampler_init_top_k(10));
++                llama_sampler_chain_add(chain, backend_greedy_token ? llama_sampler_init_greedy_token() : llama_sampler_init_top_k(10));
+ 
+                 if (!llama_set_sampler(ctx_dft, seq_id, chain)) {
+                     SPC_WRN("backend offload failed for seq_id=%d; using CPU sampler\n", (int) seq_id);
+@@ -2322,22 +2327,25 @@
+ 
+                 auto * smpl = smpls[seq_id].get();
+ 
+-                const llama_token id_sampled = common_sampler_sample(smpl, ctx_dft, i_last[seq_id], true);
+-                const float * h_row = llama_get_embeddings_nextn_ith(ctx_dft, i_last[seq_id]);
+-
+-                const auto * cur_p = common_sampler_get_candidates(smpl, true);
+-
+-                for (int k = 0; k < std::min(3, (int) cur_p->size); ++k) {
+-                    SPC_DBG(" - seq_id %d, draft candidate %3d, pos %3d: %6d (%8.3f) '%s'\n",
+-                            seq_id, k, i, cur_p->data[k].id, cur_p->data[k].p,
+-                            common_token_to_piece(ctx_dft, cur_p->data[k].id).c_str());
+-                }
+-
+-                // add drafted token for each sequence
+-                const llama_token id = dparams.at(seq_id).result_q ? id_sampled : cur_p->data[0].id;
++                auto & dp = dparams.at(seq_id);
++                llama_token id = backend_greedy_token && backend_chains[seq_id]
++                    ? llama_get_sampled_token_ith(ctx_dft, i_last[seq_id]) : LLAMA_TOKEN_NULL;
++                const llama_token_data_array * cur_p = nullptr;
++                float probability = 1.0f;
++                if (id == LLAMA_TOKEN_NULL) {
++                    const llama_token sampled = common_sampler_sample(smpl, ctx_dft, i_last[seq_id], true);
++                    cur_p = common_sampler_get_candidates(smpl, true);
++                    id = dp.result_q ? sampled : cur_p->data[0].id;
++                    probability = cur_p->data[0].p;
++                    for (int k = 0; k < std::min(3, (int) cur_p->size); ++k) {
++                        SPC_DBG(" - seq_id %d, draft candidate %3d, pos %3d: %6d (%8.3f) '%s'\n",
++                                seq_id, k, i, cur_p->data[k].id, cur_p->data[k].p,
++                                common_token_to_piece(ctx_dft, cur_p->data[k].id).c_str());
++                    }
++                }
+ 
+                 // only collect very high-confidence draft tokens
+-                if (cur_p->data[0].p < params.p_min) {
++                if (probability < params.p_min) {
+                     drafting[seq_id] = false;
+                     n_drafting--;
+ 
+@@ -2346,7 +2354,6 @@
+ 
+                 common_sampler_accept(smpl, id, true);
+ 
+-                auto & dp = dparams.at(seq_id);
+                 auto & result = *dp.result;
+ 
+                 result.push_back(id);
+@@ -2361,6 +2368,7 @@
+                     continue;
+                 }
+ 
++                const float * h_row = llama_get_embeddings_nextn_ith(ctx_dft, i_last[seq_id]);
+                 if (chain_heads) {
+                     // ref: https://github.com/ggml-org/llama.cpp/pull/24340#discussion_r3448031546
+                     chain_h[seq_id].insert(chain_h[seq_id].end(), h_row, h_row + n_embd);
+diff --git a/include/llama.h b/include/llama.h
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -1507,6 +1507,8 @@
+     // available samplers:
+ 
+     LLAMA_API struct llama_sampler * llama_sampler_init_greedy(void);
++    // Backend sampler that produces the selected token without copying logits to the host.
++    LLAMA_API struct llama_sampler * llama_sampler_init_greedy_token(void);
+ 
+     /// seed == LLAMA_DEFAULT_SEED to use a random seed.
+     LLAMA_API struct llama_sampler * llama_sampler_init_dist(uint32_t seed);
+diff --git a/src/llama-sampler.cpp b/src/llama-sampler.cpp
+--- a/src/llama-sampler.cpp
++++ b/src/llama-sampler.cpp
+@@ -1020,6 +1020,7 @@
+ // greedy
+ 
+ struct llama_sampler_greedy : public llama_sampler_backend {
++    bool token_only;
+ };
+ 
+ static const char * llama_sampler_greedy_name(const struct llama_sampler * smpl) {
+@@ -1034,7 +1035,7 @@
+ 
+ static struct llama_sampler * llama_sampler_greedy_clone(const struct llama_sampler * smpl) {
+     const auto * ctx = (const llama_sampler_greedy *) smpl->ctx;
+-    auto * result = llama_sampler_init_greedy();
++    auto * result = ctx->token_only ? llama_sampler_init_greedy_token() : llama_sampler_init_greedy();
+ 
+     // copy the state
+     {
+@@ -1080,7 +1081,7 @@
+         struct ggml_cgraph        * gf,
+         struct llama_sampler_data * data) {
+     GGML_UNUSED(gf);
+-    GGML_UNUSED(smpl);
++    const auto * sctx = (const llama_sampler_greedy *) smpl->ctx;
+ 
+     struct ggml_tensor * logits = ggml_reshape_1d(ctx, data->logits, ggml_nelements(data->logits));
+ 
+@@ -1094,6 +1095,9 @@
+     }
+ 
+     data->sampled = curl;
++    if (sctx->token_only) {
++        data->logits = nullptr;
++    }
+ }
+ 
+ static struct llama_sampler_i llama_sampler_greedy_i = {
+@@ -1111,13 +1115,22 @@
+     /* .copy_state        = */ llama_sampler_backend_copy_state<llama_sampler_greedy>,
+ };
+ 
+-struct llama_sampler * llama_sampler_init_greedy() {
++static struct llama_sampler * llama_sampler_init_greedy_impl(bool token_only) {
+     return llama_sampler_init(
+         /* .iface = */ &llama_sampler_greedy_i,
+         /* .ctx   = */ new llama_sampler_greedy {
+             ("greedy"),
++            token_only,
+         }
+     );
++}
++
++struct llama_sampler * llama_sampler_init_greedy() {
++    return llama_sampler_init_greedy_impl(false);
++}
++
++struct llama_sampler * llama_sampler_init_greedy_token() {
++    return llama_sampler_init_greedy_impl(true);
+ }
+ 
+ // dist

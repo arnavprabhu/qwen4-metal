@@ -1,0 +1,74 @@
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -5,6 +5,13 @@
+ 
+ #include <algorithm>
+ #include <cinttypes>
++#include <cstdlib>
++
++static bool qwen4exp_mtp_cache_only(const llama_cparams & params, int64_t tokens, int64_t outputs) {
++    static const bool enabled = std::getenv("QWEN4_MTP_CACHE_ONLY") != nullptr;
++    return enabled && params.ctx_type == LLAMA_CONTEXT_TYPE_MTP && tokens <= 3 && outputs == 0 &&
++        !params.embeddings && !params.training && params.embeddings_nextn_masked;
++}
+ 
+ // bad metadata must be catchable: GGML_ASSERT aborts the whole process
+ static void qwen4exp_require_nonzero(const llama_model_loader & ml, llm_kv kid, uint32_t value) {
+@@ -636,8 +643,7 @@
+         inp_kpool = build_inp_kpool(mctx_hyb);
+     }
+ 
+-    ggml_tensor * inp_pos     = build_inp_pos();
+-    ggml_tensor * inp_out_ids = build_inp_out_ids();
++    ggml_tensor * inp_pos = build_inp_pos();
+ 
+     ggml_tensor * h_norm = build_norm(ggml_reshape_3d(ctx0, h, n_embd, hc, n_tokens), layer.nextn.hnorm, nullptr, LLM_NORM_RMS, il);
+     cb(h_norm, "mtp_hnorm", il);
+@@ -651,6 +657,13 @@
+ 
+     hc_mix attn_mix = build_hc_mix(res_hc, layer.hc_attn_norm, layer.hc_attn_down, layer.hc_attn_up, layer.hc_attn_inject, layer.hc_attn_down_inject, il);
+     ggml_tensor * cur    = attn_mix.cur;
++    if (qwen4exp_mtp_cache_only(cparams, n_tokens, n_outputs) && inp_kpool && hparams.dsv4_compress_ratios[il] > 0) {
++        // Catch-up supplies input hidden states and only needs this single layer's
++        // K/V and indexer writes. Nothing consumes its attention or FFN output.
++        build_layer_attn(inp_hyb->get_attn(), mctx_hyb, inp_kpool, cur, inp_pos, il);
++        return;
++    }
++    ggml_tensor * inp_out_ids = build_inp_out_ids();
+     cur    = build_layer_attn(inp_hyb->get_attn(), mctx_hyb, inp_kpool, cur, inp_pos, il);
+     res_hc = build_hc_combine(res_hc, cur, attn_mix.inject, il);
+ 
+@@ -866,6 +879,9 @@
+     // scatter the fresh pooled keys into their rep rows, then gather all n_pool of them by cell:
+     // the older pools come from the rows earlier ubatches wrote
+     ggml_build_forward_expand(gf, kpool_cache.scatter_pooled(pooled_new, inp_kpool->new_pool_rep));
++    if (qwen4exp_mtp_cache_only(cparams, n_tokens, n_outputs)) {
++        return nullptr;
++    }
+     ggml_tensor * pooled = kpool_cache.gather_pooled(inp_kpool->pool_cells);
+     pooled = ggml_reshape_3d(ctx0, pooled, idx_dim, 1, n_pool);
+     cb(pooled, "indexer_k", il);
+@@ -1052,6 +1068,22 @@
+     Kcur = build_norm(Kcur, model.layers[il].attn_k_norm, nullptr, LLM_NORM_RMS, il);
+     cb(Kcur, "Kcur_normed", il);
+ 
++    if (qsa && qwen4exp_mtp_cache_only(cparams, n_tokens, n_outputs)) {
++        Kcur = build_rope(Kcur, inp_pos, il);
++        Vcur = ggml_reshape_3d(ctx0, Vcur, n_embd_head, n_head_kv, n_tokens);
++        if (inp->self_k_rot[il]) {
++            Kcur = llama_mul_mat_hadamard(ctx0, Kcur, inp->self_k_rot[il]);
++        }
++        if (inp->self_v_rot[il]) {
++            Vcur = llama_mul_mat_hadamard(ctx0, Vcur, inp->self_v_rot[il]);
++        }
++        ggml_build_forward_expand(gf, Vcur);
++        ggml_build_forward_expand(gf, Kcur);
++        ggml_build_forward_expand(gf, inp->mctx->cpy_k(ctx0, Kcur, inp->get_k_idxs(), il));
++        ggml_build_forward_expand(gf, inp->mctx->cpy_v(ctx0, Vcur, inp->get_v_idxs(), il));
++        return nullptr;
++    }
++
+     ggml_tensor * gate = ggml_view_3d(ctx0, Qcur_full, n_embd_head, n_head, n_tokens,
+         ggml_element_size(Qcur_full) * n_embd_head * 2,
+         ggml_element_size(Qcur_full) * n_embd_head * 2 * n_head,
