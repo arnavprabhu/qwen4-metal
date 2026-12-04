@@ -212,7 +212,7 @@ def needle(port, budget):
     return outcome
 
 
-def run(config, *, gate, smoke):
+def run(config, *, gate, smoke, chat_eval):
     _, shards = model_paths()
     model = shards[0][0]
     profile, idle, idle_gpu = preflight()
@@ -271,6 +271,14 @@ def run(config, *, gate, smoke):
                 result["needles"] = [needle(port, size) for size in (per_slot // 2, per_slot - 64)]
                 if not all(s["found"] for s in result["needles"]):
                     raise RuntimeError("Long-context retrieval gate failed")
+            if chat_eval:
+                from chat_workload import evaluate
+                model_id = query(port, "/v1/models")["data"][0]["id"]
+
+                def client(route, body, timeout):
+                    return request(port, route, body, timeout)
+
+                result["openai_chat"] = evaluate(client, model_id, config["parallel"])
             result["valid"] = True
         except (OSError, TimeoutError, ValueError, RuntimeError, KeyError) as error:
             detail = error.read().decode(errors="replace") if isinstance(error, urllib.error.HTTPError) else str(error)
@@ -300,12 +308,13 @@ def main():
     parser.add_argument("configs", type=Path, nargs="+")
     parser.add_argument("--gate", action="store_true", help="Run long-context retrieval")
     parser.add_argument("--smoke", action="store_true", help="Run a short bring-up check")
+    parser.add_argument("--chat", action="store_true", help="Also run the shared OpenAI chat workload")
     args = parser.parse_args()
     with (ROOT / ".git/qwen4-gpu.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             for path in args.configs:
-                result = run(json.loads(path.read_text()), gate=args.gate, smoke=args.smoke)
+                result = run(json.loads(path.read_text()), gate=args.gate, smoke=args.smoke, chat_eval=args.chat)
                 with (ROOT / "ledger.jsonl").open("a") as ledger:
                     ledger.write(json.dumps(result) + "\n")
                 print(json.dumps({k: v for k, v in result.items() if k not in ("decode", "prefill", "needles")}), flush=True)

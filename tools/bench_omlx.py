@@ -51,7 +51,7 @@ def wait_for_files(config, seconds):
         time.sleep(10)
 
 
-def run(config, wait_seconds):
+def run(config, wait_seconds, chat_eval):
     wait_for_files(config, wait_seconds)
     request = client()
     model = config["repository"].split("/", 1)[1]
@@ -94,6 +94,10 @@ def run(config, wait_seconds):
             raise RuntimeError("oMLX benchmark stream closed before the terminal event")
         if terminal["type"] == "error":
             raise RuntimeError(terminal.get("message", "oMLX benchmark failed"))
+        if chat_eval:
+            from chat_workload import evaluate
+            query(request, model_path + "/load", {})
+            events.append({"type": "openai_chat", "data": evaluate(request, model, 2)})
         if power_profile() != profile:
             raise RuntimeError("Power profile changed during the oMLX run")
     finally:
@@ -119,12 +123,13 @@ def run(config, wait_seconds):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wait-seconds", type=int, default=0)
+    parser.add_argument("--chat", action="store_true", help="Also run the shared OpenAI chat workload")
     args = parser.parse_args()
     config = json.loads((ROOT / "configs/omlx.json").read_text())
     try:
         with (ROOT / ".git/qwen4-gpu.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return run(config, args.wait_seconds)
+            return run(config, args.wait_seconds, args.chat)
     except (OSError, RuntimeError, ValueError, KeyError) as error:
         print(error, file=sys.stderr)
         return 1
