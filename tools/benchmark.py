@@ -210,8 +210,7 @@ def code_workload(port):
     return samples
 
 
-def needle(port, budget):
-    target = "CATALOG-47291"
+def needle(port, budget, target="CATALOG-47291"):
     paragraph = (
         "The observatory catalog contains information about astronomical instruments and their repair. "
         "On rainy days the curators update the history of the mountain station. "
@@ -338,6 +337,16 @@ def run(config, *, gate, smoke, chat_eval, code_eval):
                 result["needles"] = [needle(port, size) for size in (per_slot // 2, per_slot - 64)]
                 if not all(s["found"] for s in result["needles"]):
                     raise RuntimeError("Long-context retrieval gate failed")
+                if config["parallel"] > 1:
+                    with ThreadPoolExecutor(max_workers=config["parallel"]) as pool:
+                        result["concurrent_needles"] = []
+                        for round_index in range(2):
+                            futures = [pool.submit(needle, port, per_slot - 64,
+                                       f"CATALOG-{47291 + round_index * config['parallel'] + i}")
+                                       for i in range(config["parallel"])]
+                            result["concurrent_needles"].extend(f.result() for f in futures)
+                    if not all(s["found"] for s in result["concurrent_needles"]):
+                        raise RuntimeError("Concurrent long-context retrieval gate failed")
                 result["api_gates"] = qualify_chat(port)
                 if not all(result["api_gates"].values()):
                     raise RuntimeError("Reasoning, tool round-trip or prompt caching gate failed")

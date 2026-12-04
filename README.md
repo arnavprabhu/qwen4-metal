@@ -9,7 +9,7 @@ This project targets the Unsloth `Qwen4-35B-A3B-UD-Q4_K_XL` checkpoint already d
 python3 tools/serve.py
 ```
 
-The launcher binds `127.0.0.1:18124`. Use the base URL `http://127.0.0.1:18124/v1` and model ID `Qwen4-35B-A3B-UD-Q4_K_XL`. The 8,192-token configuration is intended for one simultaneous request. To use two simultaneous requests with 8,192 tokens each, start with `python3 tools/serve.py --config configs/llama-concurrent-2.json`.
+The launcher binds `127.0.0.1:18124`. Use the base URL `http://127.0.0.1:18124/v1` and model ID `Qwen4-35B-A3B-UD-Q4_K_XL`. The 8,192-token configuration is intended for one simultaneous request. To use two simultaneous requests with 8,192 tokens each, start with `python3 tools/serve.py --config configs/llama-mtp-2-concurrent.json`.
 
 Run the controlled throughput and 8K API checks with:
 
