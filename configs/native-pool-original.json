@@ -1,0 +1,10 @@
+{
+  "context": 2048,
+  "threads": 8,
+  "args": [
+    "--no-metal"
+  ],
+  "memory_cap_gib": 50,
+  "id": "native-pool-original",
+  "server": ".build/native-original/qwen4-forward-test"
+}

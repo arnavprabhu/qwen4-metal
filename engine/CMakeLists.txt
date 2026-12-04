@@ -58,3 +58,7 @@ enable_testing()
 add_executable(test_tokenizer tests/test_tokenizer.cpp)
 target_link_libraries(test_tokenizer PRIVATE qwen4core)
 add_test(NAME tokenizer COMMAND test_tokenizer)
+
+add_executable(test_thread_pool tests/test_thread_pool.cpp)
+target_link_libraries(test_thread_pool PRIVATE qwen4core)
+add_test(NAME thread_pool COMMAND test_thread_pool)

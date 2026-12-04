@@ -1,6 +1,6 @@
 #include "qwen4/common.h"
 
-#include <atomic>
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
@@ -21,17 +21,38 @@ struct ThreadPool::Impl {
     const std::function<void(int64_t)> * fn = nullptr;
     int64_t n = 0;
     int64_t next = 0;
+    int64_t grain = 1;
     int64_t remaining = 0;
     uint64_t generation = 0;
     bool stop = false;
+
+    void run(uint64_t job) {
+        for (;;) {
+            const std::function<void(int64_t)> * work;
+            int64_t begin;
+            int64_t end;
+            {
+                std::unique_lock<std::mutex> lk(mu);
+                if (generation != job || next >= n) return;
+                work = fn;
+                begin = next;
+                end = begin + std::min(grain, n - begin);
+                next = end;
+            }
+            for (int64_t i = begin; i < end; ++i) (*work)(i);
+            {
+                std::unique_lock<std::mutex> lk(mu);
+                if (--remaining == 0) cv_done.notify_one();
+            }
+        }
+    }
 };
 
 ThreadPool::ThreadPool(int n_threads) {
     if (n_threads <= 0) {
         long hc = sysconf(_SC_NPROCESSORS_ONLN);
         n_threads = (int) (hc > 1 ? hc - 1 : 1);
-        // The M5 Pro is 6P+12E. Leaving one core for the HTTP/scheduler thread
-        // is usually better than oversubscribing.
+        // Leave capacity for the HTTP/scheduler thread.
         if (n_threads > 16) n_threads = 16;
     }
     impl_ = new Impl();
@@ -41,8 +62,6 @@ ThreadPool::ThreadPool(int n_threads) {
             (void) i;
             uint64_t seen = 0;
             for (;;) {
-                const std::function<void(int64_t)> * fn = nullptr;
-                int64_t idx = -1;
                 {
                     std::unique_lock<std::mutex> lk(impl_->mu);
                     impl_->cv_work.wait(lk, [&] {
@@ -50,21 +69,8 @@ ThreadPool::ThreadPool(int n_threads) {
                     });
                     if (impl_->stop) return;
                     seen = impl_->generation;
-                    fn = impl_->fn;
                 }
-                for (;;) {
-                    {
-                        std::unique_lock<std::mutex> lk(impl_->mu);
-                        if (impl_->generation != seen) break;
-                        if (impl_->next >= impl_->n) break;
-                        idx = impl_->next++;
-                    }
-                    (*fn)(idx);
-                    {
-                        std::unique_lock<std::mutex> lk(impl_->mu);
-                        if (--impl_->remaining == 0) impl_->cv_done.notify_one();
-                    }
-                }
+                impl_->run(seen);
             }
         });
     }
@@ -86,29 +92,22 @@ void ThreadPool::parallel_for(int64_t n, const std::function<void(int64_t)> & fn
         for (int64_t i = 0; i < n; ++i) fn(i);
         return;
     }
+    uint64_t job;
     {
         std::unique_lock<std::mutex> lk(impl_->mu);
         impl_->fn = &fn;
         impl_->n = n;
         impl_->next = 0;
-        impl_->remaining = n;
-        impl_->generation++;
+        // Keep several ranges available per worker while amortizing queue locks
+        // over contiguous rows for matrix projections.
+        const int64_t participants = int64_t(threads_.size()) + 1;
+        impl_->grain = std::clamp(n / participants / 8, int64_t(1), int64_t(64));
+        impl_->remaining = 1 + (n - 1) / impl_->grain;
+        job = ++impl_->generation;
     }
     impl_->cv_work.notify_all();
     // The calling thread participates; that keeps latency low for small n.
-    for (;;) {
-        int64_t idx = -1;
-        {
-            std::unique_lock<std::mutex> lk(impl_->mu);
-            if (impl_->next >= impl_->n) break;
-            idx = impl_->next++;
-        }
-        fn(idx);
-        {
-            std::unique_lock<std::mutex> lk(impl_->mu);
-            if (--impl_->remaining == 0) impl_->cv_done.notify_one();
-        }
-    }
+    impl_->run(job);
     std::unique_lock<std::mutex> lk(impl_->mu);
     impl_->cv_done.wait(lk, [&] { return impl_->remaining == 0; });
     impl_->fn = nullptr;
