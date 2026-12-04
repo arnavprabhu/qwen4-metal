@@ -1,0 +1,10 @@
+.DS_Store
+__pycache__/
+.build/
+build/
+*.o
+*.air
+*.metallib
+*.gguf
+results/*.log
+results/*.pid

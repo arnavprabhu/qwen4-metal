@@ -1,0 +1,10 @@
+{
+  "id": "homebrew-baseline",
+  "server": "/opt/homebrew/bin/llama-server",
+  "backend_revision": "171527522",
+  "port": 18124,
+  "context": 8192,
+  "parallel": 1,
+  "memory_cap_gib": 50,
+  "args": ["--n-gpu-layers", "all", "--batch-size", "2048", "--ubatch-size", "512", "--flash-attn", "on", "--threads", "6", "--cache-ram", "0", "--no-context-shift", "--spec-type", "none"]
+}
