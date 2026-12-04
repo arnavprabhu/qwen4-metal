@@ -1,0 +1,15 @@
+{
+  "context": 2048,
+  "threads": 8,
+  "args": [
+    "--metal-lib",
+    "optimizations/native-metal/build/libqwen4-kernels.dylib",
+    "--chunk",
+    "32"
+  ],
+  "memory_cap_gib": 50,
+  "id": "native-metal-q8-batched",
+  "server": "engine/build/qwen4-forward-test",
+  "prompt_prefill_panel": true,
+  "metal_batch_q8": true
+}

@@ -96,9 +96,22 @@ typedef struct qwen4_kernel_api {
                       float * out);
 } qwen4_kernel_api;
 
-// The plug-in must export exactly this symbol.
+// Required entry point.
 typedef const qwen4_kernel_api * (*qwen4_get_kernel_api_fn)(void);
 const qwen4_kernel_api * qwen4_get_kernel_api(void);
+
+// Optional decode extension for 256 experts, 2048 input/output features,
+// 512 intermediate features, and eight routed experts in ascending ID order.
+// Tensors are gate, up, and down in that order. A successful call adds the
+// weighted routed output to out. A failure leaves out untouched.
+typedef struct qwen4_moe_tensor {
+    uint32_t type;
+    const void * weights;
+} qwen4_moe_tensor;
+typedef int (*qwen4_moe_decode_fn)(qwen4_kernel_ctx *, const qwen4_moe_tensor *,
+    const uint32_t *, const float *, const float *, float *);
+int qwen4_moe_decode(qwen4_kernel_ctx * ctx, const qwen4_moe_tensor tensors[3],
+    const uint32_t ids[8], const float weights[8], const float input[2048], float out[2048]);
 
 #ifdef __cplusplus
 }
