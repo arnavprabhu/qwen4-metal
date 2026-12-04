@@ -1,0 +1,20 @@
+#pragma once
+
+#include "qwen4/quant.h"
+
+#include <string>
+
+namespace qwen4 {
+
+// Optional fast CPU path using ggml's NEON/AVX quantized dot kernels from the
+// Homebrew ggml CPU backend plug-in. This is a low-level kernel dependency, not
+// a graph runtime: the engine still owns addressing, state and scheduling.
+bool ggml_cpu_load(std::string & err);
+void ggml_cpu_unload();
+bool ggml_cpu_available();
+std::string ggml_cpu_name();
+
+bool ggml_cpu_matmul(uint32_t type, const uint8_t * w, int64_t n_in, int64_t n_out,
+                     const float * x, float * y, int64_t n_tokens);
+
+} // namespace qwen4
