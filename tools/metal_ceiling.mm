@@ -66,7 +66,7 @@ static double gemm(id<MTLDevice> device, id<MTLCommandQueue> queue, NSUInteger n
     MPSMatrixDescriptor *descriptor = [MPSMatrixDescriptor matrixDescriptorWithRows:n
         columns:n rowBytes:n * sizeof(_Float16) dataType:MPSDataTypeFloat16];
     id<MTLBuffer> buffers[3];
-    for (id<MTLBuffer> &buffer : buffers) {
+    for (id<MTLBuffer> __strong &buffer : buffers) {
         buffer = [device newBufferWithLength:n * descriptor.rowBytes options:MTLResourceStorageModeShared];
         require(buffer != nil, "Could not allocate a GEMM buffer");
         _Float16 *data = static_cast<_Float16 *>(buffer.contents);
