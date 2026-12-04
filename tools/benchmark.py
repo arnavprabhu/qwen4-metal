@@ -339,6 +339,8 @@ def run(config, *, gate, smoke, chat_eval, code_eval):
                 if not all(s["found"] for s in result["needles"]):
                     raise RuntimeError("Long-context retrieval gate failed")
                 result["api_gates"] = qualify_chat(port)
+                if not all(result["api_gates"].values()):
+                    raise RuntimeError("Reasoning, tool round-trip or prompt caching gate failed")
             if chat_eval:
                 from chat_workload import evaluate
                 model_id = query(port, "/v1/models")["data"][0]["id"]
