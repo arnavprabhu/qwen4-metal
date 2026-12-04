@@ -15,6 +15,7 @@
 namespace qwen4 {
 
 struct ThreadPool::Impl {
+    std::mutex submit;
     std::mutex mu;
     std::condition_variable cv_work;
     std::condition_variable cv_done;
@@ -92,6 +93,8 @@ void ThreadPool::parallel_for(int64_t n, const std::function<void(int64_t)> & fn
         for (int64_t i = 0; i < n; ++i) fn(i);
         return;
     }
+    // Keep the active callback and counters owned by one submitter at a time.
+    std::lock_guard<std::mutex> submission(impl_->submit);
     uint64_t job;
     {
         std::unique_lock<std::mutex> lk(impl_->mu);
