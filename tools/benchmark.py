@@ -239,7 +239,8 @@ def qualify_chat(port):
         return query(port, route, base | {"messages": messages} | extra)["choices"][0]["message"]
 
     reasoning = reply(
-        [{"role": "user", "content": "Two teams have seven people each. Three people leave. How many remain?"}],
+        [{"role": "user", "content": "Two teams have seven people each. Three people leave. Give the final count in one sentence."}],
+        max_tokens=512,
         chat_template_kwargs={"reasoning_effort": "high", "enable_thinking": True},
     )
     lookup = {
@@ -261,9 +262,14 @@ def qualify_chat(port):
         }])
         answer = reply(messages, tools=[lookup], tool_choice="none", chat_template_kwargs=settings)
         completed = "RIVER-247" in (answer.get("content") or "")
-    return {"reasoning_answer": "11" in (reasoning.get("content") or ""),
+    cache_args = {"prompt": "The following numbers are in ascending order: 1, 2, 3, 4.",
+                  "n_predict": 1, "temperature": 0, "cache_prompt": True}
+    query(port, "/completion", cache_args)
+    cache_stats = query(port, "/completion", cache_args)["timings"]
+    return {"reasoning_answer": bool(re.search(r"\b(?:11|eleven)\b", reasoning.get("content") or "", re.I)),
             "reasoning_exposed": bool(reasoning.get("reasoning_content")),
-            "tools_roundtrip": completed}
+            "tools_roundtrip": completed,
+            "cached_tokens": cache_stats.get("cache_n", 0)}
 
 
 def run(config, *, gate, smoke, chat_eval, code_eval):

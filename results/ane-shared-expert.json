@@ -1,0 +1,154 @@
+{
+  "128": {
+    "CPU_ONLY": {
+      "preferred_ops": {
+        "cast:MLCPUComputeDevice": 2,
+        "linear:MLCPUComputeDevice": 3,
+        "silu:MLCPUComputeDevice": 1,
+        "mul:MLCPUComputeDevice": 1
+      },
+      "first_ms": 1.538,
+      "median_ms": 0.297,
+      "max_abs_error": 0.0008893068879842758,
+      "relative_l2_error": 0.0056939497590065
+    },
+    "CPU_AND_GPU": {
+      "preferred_ops": {
+        "cast:MLGPUComputeDevice": 2,
+        "linear:MLGPUComputeDevice": 3,
+        "silu:MLGPUComputeDevice": 1,
+        "mul:MLGPUComputeDevice": 1
+      },
+      "first_ms": 14.124,
+      "median_ms": 0.582,
+      "max_abs_error": 7.69495964050293e-05,
+      "relative_l2_error": 0.0003489287628326565
+    },
+    "CPU_AND_NE": {
+      "preferred_ops": {
+        "cast:MLNeuralEngineComputeDevice": 2,
+        "linear:MLNeuralEngineComputeDevice": 3,
+        "silu:MLNeuralEngineComputeDevice": 1,
+        "mul:MLNeuralEngineComputeDevice": 1
+      },
+      "first_ms": 0.654,
+      "median_ms": 0.23,
+      "max_abs_error": 0.00915013998746872,
+      "relative_l2_error": 0.053184375166893005
+    }
+  },
+  "512": {
+    "CPU_ONLY": {
+      "preferred_ops": {
+        "cast:MLCPUComputeDevice": 2,
+        "linear:MLCPUComputeDevice": 3,
+        "silu:MLCPUComputeDevice": 1,
+        "mul:MLCPUComputeDevice": 1
+      },
+      "first_ms": 1.959,
+      "median_ms": 1.084,
+      "max_abs_error": 0.0008893068879842758,
+      "relative_l2_error": 0.0056939497590065
+    },
+    "CPU_AND_GPU": {
+      "preferred_ops": {
+        "cast:MLGPUComputeDevice": 2,
+        "linear:MLGPUComputeDevice": 3,
+        "silu:MLGPUComputeDevice": 1,
+        "mul:MLGPUComputeDevice": 1
+      },
+      "first_ms": 4.911,
+      "median_ms": 1.487,
+      "max_abs_error": 7.69495964050293e-05,
+      "relative_l2_error": 0.0003489287628326565
+    },
+    "CPU_AND_NE": {
+      "preferred_ops": {
+        "cast:MLNeuralEngineComputeDevice": 2,
+        "linear:MLNeuralEngineComputeDevice": 3,
+        "silu:MLNeuralEngineComputeDevice": 1,
+        "mul:MLNeuralEngineComputeDevice": 1
+      },
+      "first_ms": 1.381,
+      "median_ms": 0.564,
+      "max_abs_error": 0.00915013998746872,
+      "relative_l2_error": 0.053184375166893005
+    }
+  },
+  "1024": {
+    "CPU_ONLY": {
+      "preferred_ops": {
+        "cast:MLCPUComputeDevice": 2,
+        "linear:MLCPUComputeDevice": 3,
+        "silu:MLCPUComputeDevice": 1,
+        "mul:MLCPUComputeDevice": 1
+      },
+      "first_ms": 3.657,
+      "median_ms": 2.1,
+      "max_abs_error": 0.0008893068879842758,
+      "relative_l2_error": 0.0056939497590065
+    },
+    "CPU_AND_GPU": {
+      "preferred_ops": {
+        "cast:MLGPUComputeDevice": 2,
+        "linear:MLGPUComputeDevice": 3,
+        "silu:MLGPUComputeDevice": 1,
+        "mul:MLGPUComputeDevice": 1
+      },
+      "first_ms": 6.006,
+      "median_ms": 1.877,
+      "max_abs_error": 7.69495964050293e-05,
+      "relative_l2_error": 0.0003489287628326565
+    },
+    "CPU_AND_NE": {
+      "preferred_ops": {
+        "cast:MLNeuralEngineComputeDevice": 2,
+        "linear:MLNeuralEngineComputeDevice": 3,
+        "silu:MLNeuralEngineComputeDevice": 1,
+        "mul:MLNeuralEngineComputeDevice": 1
+      },
+      "first_ms": 2.453,
+      "median_ms": 0.946,
+      "max_abs_error": 0.00915013998746872,
+      "relative_l2_error": 0.053184375166893005
+    }
+  },
+  "2048": {
+    "CPU_ONLY": {
+      "preferred_ops": {
+        "cast:MLCPUComputeDevice": 2,
+        "linear:MLCPUComputeDevice": 3,
+        "silu:MLCPUComputeDevice": 1,
+        "mul:MLCPUComputeDevice": 1
+      },
+      "first_ms": 7.122,
+      "median_ms": 4.222,
+      "max_abs_error": 0.0008893068879842758,
+      "relative_l2_error": 0.0056939497590065
+    },
+    "CPU_AND_GPU": {
+      "preferred_ops": {
+        "cast:MLGPUComputeDevice": 2,
+        "linear:MLGPUComputeDevice": 3,
+        "silu:MLGPUComputeDevice": 1,
+        "mul:MLGPUComputeDevice": 1
+      },
+      "first_ms": 8.137,
+      "median_ms": 3.26,
+      "max_abs_error": 7.69495964050293e-05,
+      "relative_l2_error": 0.0003489287628326565
+    },
+    "CPU_AND_NE": {
+      "preferred_ops": {
+        "cast:MLNeuralEngineComputeDevice": 2,
+        "linear:MLNeuralEngineComputeDevice": 3,
+        "silu:MLNeuralEngineComputeDevice": 1,
+        "mul:MLNeuralEngineComputeDevice": 1
+      },
+      "first_ms": 4.382,
+      "median_ms": 1.732,
+      "max_abs_error": 0.00915013998746872,
+      "relative_l2_error": 0.053184375166893005
+    }
+  }
+}

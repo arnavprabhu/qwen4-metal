@@ -1,54 +1,24 @@
-# Results — Qwen4 MoE decode kernels
+# Routed-expert kernel results
 
-Fill this in from the sequential GPU runs. Never mix numbers from different
-harnesses, context lengths or power states.
+Apple M5 Pro with 20 GPU cores, 64 GiB unified memory, macOS 27.2.1 and AC power. Model `unsloth/Qwen4-35B-A3B-GGUF`, UD-Q4_K_XL. GPU tests ran serially on 2026-12-03 around 21:29 CST.
 
-## Environment
+| Real layer 0 fixture | Result |
+| --- | ---: |
+| Router IDs vs scalar reference | 8/8 exact |
+| Router weight maximum absolute error | 1.79e-7 |
+| Routed expert output maximum absolute error | 1.13e-6 |
+| F32 output values within combined error tolerance | 2,048/2,048 |
+| Router median, 500 iterations | 73.83 µs |
+| Fused expert pair median, 500 iterations | 55.00 µs |
+| Expert weights streamed per layer | 15.2 MB |
+| Implied expert kernel bandwidth | 276.4 GB/s |
 
-| item | value |
-|---|---|
-| date / window | |
-| machine | Apple M5 Pro, 20 GPU cores, 64 GB unified |
-| macOS / Metal | 27.2.1 / Metal 4 |
-| model | unsloth/Qwen4-35B-A3B-GGUF UD-Q4_K_XL |
-| llama.cpp | v1.1.0 @ 171527522610996f5f0acf12334e185156ca8f44 |
-| power | AC |
-| idle GPU samples | |
-| competing processes | |
+The end-to-end experiment used the rebased patch at upstream commit `59b716523f1ba73be12a9f0f51eb4c072b7fa523`, the same local executable on both sides, one 8,192-token slot and no MTP. Turning the fused graph on changes only eligible single-token MoE blocks.
 
-## Standalone kernels (`bench_moe_decode --data testdata --iters 500`)
+| Round | Decode median tok/s | PP512 tok/s | PP2048 tok/s |
+| --- | ---: | ---: | ---: |
+| Control | 58.42 | 1,304.64 | 1,295.99 |
+| Fused | 58.73 | 1,297.32 | 1,311.40 |
+| Control | 58.49 | 1,306.44 | 1,295.68 |
 
-| kernel | median µs | bytes | GB/s |
-|---|---:|---:|---:|
-| router (1 threadgroup) | | 2.1 MB | |
-| gate/up/swiglu | | 9.4 MB | |
-| down + weighted sum | | 5.8 MB | |
-| experts total | | 15.2 MB | |
-
-Projected MoE-only time for 40 layers: ____ ms → ____ tok/s ceiling.
-
-## End-to-end A/B (`llama-bench -p 512 -n 128 -r 5`)
-
-| round | build | pp512 tok/s | tg128 tok/s | RSS GB | notes |
-|---|---|---:|---:|---:|---|
-| 1 | control | | | | |
-| 1 | fused | | | | |
-| 1 | control | | | | |
-| 2 | control | | | | |
-| 2 | fused | | | | |
-| 2 | control | | | | |
-| 3 | control | | | | |
-| 3 | fused | | | | |
-| 3 | control | | | | |
-
-Verdict: accept / reject. Reason:
-
-## Correctness gates
-
-| gate | result |
-|---|---|
-| `test_moe_decode --data testdata` | |
-| greedy 100 tokens, 3 prompts vs control | |
-| needle @ 50% context | |
-| needle @ 100% context | |
-| concurrent soak | |
+All six direct completions and six streamed chat completions matched the first control's greedy output. The measured 0.4–0.5% decode gain is within run-to-run variance. The fused graph stays opt-in. The original integration attempt failed with an unregistered Metal pipeline. The active patch registers the library and compiles each pipeline before encoding.

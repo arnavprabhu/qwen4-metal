@@ -15,3 +15,16 @@ uv pip install --python .build/ane-venv/bin/python coremltools==9.0 numpy==2.4.6
 A serving prototype would enqueue the shared expert while the GPU processes the routed experts for the same ready rows, then join both before the residual update. The larger fixed Q8_0 QKV/gate projections are another candidate if profiling shows their result transfer fits inside the overlap window. The shared expert is only about 0.25 GFLOPs per token over 40 layers, roughly 4.5% of modeled linear prefill work. Even zero elapsed time for that branch would yield about 1.05× from its compute alone under that model. The short, irregular routed-expert batches and decode remain better baseline candidates for Metal.
 
 Measure the full overlap and join against native Metal before integrating. The evaluation should include first call after an idle interval, memory from loaded Core ML programs, enough context to hold both chunk buffers, and a check that the changed arithmetic preserves target output quality.
+
+## Measured on this MacBook Pro
+
+| Prompt rows | CPU median | Core ML GPU median | Core ML ANE median | GPU / ANE |
+| ---: | ---: | ---: | ---: | ---: |
+| 128 | 0.297 ms | 0.582 ms | 0.230 ms | 2.53× |
+| 512 | 1.084 ms | 1.487 ms | 0.564 ms | 2.64× |
+| 1,024 | 2.100 ms | 1.877 ms | 0.946 ms | 1.98× |
+| 2,048 | 4.222 ms | 3.260 ms | 1.732 ms | 1.88× |
+
+Each value is the median of nine blocking predictions following two calls. Core ML's compute plan assigned the three linear projections, SiLU, multiply and both casts to the Neural Engine in the CPU/ANE run. At 2,048 rows the first ANE prediction took 4.382 ms. Lifetimes here only cover one model per shape and execution mode.
+
+At the sampled rows the ANE's relative L2 output error was 5.32% from the FP32 calculation. The Core ML GPU's was 0.035%. Serving keeps the GPU path. Before deployment, compare the proposed overlap with the existing custom Metal kernels and verify logits and long-context retrieval across a corpus. The complete per-shape results and planned device placement are in [ane-shared-expert.json](../../results/ane-shared-expert.json).
