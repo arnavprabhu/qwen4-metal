@@ -1,0 +1,81 @@
+# Measured results
+
+All numbers are from this machine: Apple M5 Pro, 64 GiB, macOS 27.2.1,
+AC power, no other model server running. CPU-only unless stated. Model:
+`ud-q4_k_xl` split (36.24 GB). The Metal plug-in was loaded and its pipelines
+compiled, but GPU numbers are intentionally absent: GPU experiments are
+serialized by the coordinator.
+
+## Load and metadata
+
+| item | value |
+|---|---:|
+| `qwen4-inspect` header parse | 0.13 s |
+| mmap/tensor map | 33.74 GiB, 912 tensors |
+| tokenizer load | 0.023 s |
+| tokenizer conformance | 3/3 cases pass (48 ASCII+markers, code, CJK) |
+
+## Native decode, CPU
+
+8 threads, ctx 512, `--chunk 1`, greedy, warm page cache:
+
+| config | prefill (1-5 tokens) | decode |
+|---|---:|---:|
+| fully native scalar (no ggml kernel dylib) | 2.3 s / token | 1.61-1.80 s/token |
+| + ggml Q4_K/Q5_K/Q6_K/Q8_0 dot kernels | 1.13-1.68 s for 1-5 tokens (3.0-3.4 tok/s) | 0.46-0.50 s/token (2.0-2.2 tok/s) |
+
+Chat smoke, 30-token templated prompt, ctx 1024, chunk 16:
+
+```
+prefill 19.1 s (1.57 tok/s), 2 decode tokens 3.49 s
+output: "Hello!" (finish=stop)
+```
+
+The 19.1 s figure is the first touch of the full weight set / PLE table; the
+same 5-token direct prompt after warm-up is 1.5-1.7 s.
+
+## Per-op profile (T=1 decode, ctx 512, 8 threads)
+
+```
+profile T=1: ple 5.4  hc 56.3  gdn 124.7  qsa 32.6  moe 171.7  head 71.9 ms
+```
+
+Total 462.6 ms. `head` is the HC head mixer plus the 5.3 GiB Q6_K LM head
+(~52 ms of it is bandwidth-bound at about 100 GB/s). `moe` is the 8-expert
+routed block for 40 layers. `gdn` is 30 delta-rule layers, dominated by the
+scalar 128x128 state update.
+
+## Matmul microbench (ggml kernel path)
+
+| tensor | type | T | time | GFLOP/s |
+|---|---|---:|---:|---:|
+| `ffn_gate_exps` expert 0 | Q4_K | 1 | 0.099 ms | 21 |
+| `ffn_up_exps` expert 0 | Q4_K | 1 | 0.099 ms | 21 |
+| `ffn_down_exps` expert 0 | Q5_K | 1 | 0.175 ms | 12 |
+| `attn_qkv_gate` | Q8_0 | 1 | 1.84 ms | 27 |
+| `attn_q` | Q8_0 | 1 | 1.10 ms | 30 |
+| `output` | Q6_K | 1 | 52.3 ms | 19 |
+| `ple_key` | BF16 | 1 | 3.95 ms | 8.5 |
+
+Before the ggml kernel dylib: Q8_0 `attn_qkv_gate` was 8.5 ms and `output`
+218 ms. The Q6_K LM head is the one op already at memory bandwidth; the rest
+are compute-limited and are the target for the Metal plug-in.
+
+## Correctness
+
+| gate | result |
+|---|---|
+| tokenizer golden ids (ASCII, code, CJK) | PASS |
+| chat render vs llama.cpp Jinja (`enable_thinking=false`) | byte-identical |
+| `Hello` next-token logits vs llama.cpp oracle | top-10 ranking identical, max delta 0.14 |
+| `The capital of France is` greedy 8 tokens | identical text: ` Paris. The capital of France is not` |
+| `def fibonacci(n):` greedy 8 tokens | identical text after the newline |
+| `北京是中国的` greedy 5 tokens | diverges at a near-tie (18.04 vs 18.58) |
+| HTTP non-stream, stream, completions | all returned valid OpenAI payloads |
+
+## Not yet measured
+
+* Metal `matmul_q` end-to-end tok/s (the dylib loads; GPU runs deferred).
+* Concurrent sequences / KV pool soak.
+* Long-context retrieval (16k-1M).
+* MTP speculative decoding (not implemented).

@@ -1,0 +1,636 @@
+diff --git a/ggml/include/ggml.h b/ggml/include/ggml.h
+index a223d69..3e9b752 100644
+--- a/ggml/include/ggml.h
++++ b/ggml/include/ggml.h
+@@ -435,6 +435,11 @@ extern "C" {
+ 
+         GGML_OP_SIGMOID_BACK,
+ 
++        // fused routed-MoE decode (n_tokens == 1):
++        //   x, gate_exps (Q4_K), up_exps (Q4_K), down_exps (Q5_K), ids (I32), weights (F32)
++        // dst = [out(n_embd) | act(8*n_ff) scratch]
++        GGML_OP_MOE_DECODE,
++
+         GGML_OP_COUNT,
+     };
+ 
+@@ -1347,6 +1352,18 @@ extern "C" {
+             struct ggml_tensor  * b,
+             struct ggml_tensor  * ids);
+ 
++    // fused decode of the routed MoE FFN for one token (Qwen4 Q4_K/Q5_K layout)
++    // x: [2048,1] F32, gate/up: [2048,512,256] Q4_K, down: [512,2048,256] Q5_K,
++    // ids: [top_k,1] I32 (expert ids), weights: [1,top_k,1] F32 (final router weights)
++    GGML_API struct ggml_tensor * ggml_moe_decode(
++            struct ggml_context * ctx,
++            struct ggml_tensor  * x,
++            struct ggml_tensor  * gate_exps,
++            struct ggml_tensor  * up_exps,
++            struct ggml_tensor  * down_exps,
++            struct ggml_tensor  * ids,
++            struct ggml_tensor  * weights);
++
+     // indirect matrix multiplication with optional quantization scales
+     // scale_as: F32, [1], [n_as] or [n_out, n_as], selected by ids
+     // scale_b:  F32, [1] or [n_as], selected by ids
+diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
+index 56943f0..65614bf 100644
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@ -1572,6 +1572,72 @@ struct mmid_row_mapping {
+     int32_t i2;
+ };
+ 
++// ggml_compute_forward_moe_decode
++//
++// CPU fallback / numerical reference for the fused Metal kernels.  Kept
++// deliberately simple: one thread, dequantize each row then dot.
++
++static void ggml_compute_forward_moe_decode(const struct ggml_compute_params * params,
++                                            struct ggml_tensor * dst) {
++    if (params->ith != 0) {
++        return;
++    }
++
++    const struct ggml_tensor * x      = dst->src[0];
++    const struct ggml_tensor * gate   = dst->src[1];
++    const struct ggml_tensor * up     = dst->src[2];
++    const struct ggml_tensor * down   = dst->src[3];
++    const struct ggml_tensor * ids    = dst->src[4];
++    const struct ggml_tensor * w      = dst->src[5];
++
++    const int64_t n_embd = x->ne[0];
++    const int64_t n_ff   = gate->ne[1];
++    const int64_t top_k  = ids->ne[0];
++
++    const float   * xd  = (const float *) x->data;
++    const int32_t * idd = (const int32_t *) ids->data;
++    const float   * wd  = (const float *) w->data;
++
++    float * out = (float *) dst->data;
++    float * act = out + n_embd;
++
++    const size_t gate_row = ggml_row_size(GGML_TYPE_Q4_K, n_embd);
++    const size_t down_row = ggml_row_size(GGML_TYPE_Q5_K, n_ff);
++
++    float tmp[2048];
++
++    const ggml_to_float_t q4_to_float = ggml_get_type_traits(GGML_TYPE_Q4_K)->to_float;
++    const ggml_to_float_t q5_to_float = ggml_get_type_traits(GGML_TYPE_Q5_K)->to_float;
++
++    for (int64_t k = 0; k < top_k; ++k) {
++        const uint8_t * g = (const uint8_t *) gate->data + (size_t) idd[k] * n_ff * gate_row;
++        const uint8_t * u = (const uint8_t *) up->data   + (size_t) idd[k] * n_ff * gate_row;
++        for (int64_t j = 0; j < n_ff; ++j) {
++            q4_to_float(g + j*gate_row, tmp, n_embd);
++            float gv = 0.0f;
++            for (int64_t i = 0; i < n_embd; ++i) gv += tmp[i] * xd[i];
++
++            q4_to_float(u + j*gate_row, tmp, n_embd);
++            float uv = 0.0f;
++            for (int64_t i = 0; i < n_embd; ++i) uv += tmp[i] * xd[i];
++
++            act[k*n_ff + j] = (gv / (1.0f + expf(-gv))) * uv * wd[k];
++        }
++    }
++
++    for (int64_t o = 0; o < n_embd; ++o) {
++        float acc = 0.0f;
++        for (int64_t k = 0; k < top_k; ++k) {
++            const uint8_t * d = (const uint8_t *) down->data + (size_t) idd[k] * n_embd * down_row;
++            q5_to_float(d + o*down_row, tmp, n_ff);
++            float dot = 0.0f;
++            for (int64_t i = 0; i < n_ff; ++i) dot += tmp[i] * act[k*n_ff + i];
++            acc += dot;
++        }
++        out[o] = acc;
++    }
++}
++
+ static void ggml_compute_forward_mul_mat_id_one_chunk(
+     struct ggml_tensor * dst,
+     const struct ggml_tensor * src0,
+@@ -2215,6 +2281,10 @@ static void ggml_compute_forward(struct ggml_compute_params * params, struct ggm
+             {
+                 ggml_compute_forward_glu(params, tensor);
+             } break;
++        case GGML_OP_MOE_DECODE:
++            {
++                ggml_compute_forward_moe_decode(params, tensor);
++            } break;
+         case GGML_OP_GET_REL_POS:
+             {
+                 ggml_compute_forward_get_rel_pos(params, tensor);
+@@ -2507,6 +2577,10 @@ static int ggml_get_n_tasks(struct ggml_tensor * node, int n_threads) {
+                     GGML_ABORT("fatal error");
+             }
+             break;
++        case GGML_OP_MOE_DECODE:
++            {
++                n_tasks = 1;
++            } break;
+         case GGML_OP_SILU_BACK:
+         case GGML_OP_SIGMOID_BACK:
+         case GGML_OP_MUL:
+diff --git a/ggml/src/ggml-metal/CMakeLists.txt b/ggml/src/ggml-metal/CMakeLists.txt
+index 0ecc07c..c27ea75 100644
+--- a/ggml/src/ggml-metal/CMakeLists.txt
++++ b/ggml/src/ggml-metal/CMakeLists.txt
+@@ -53,6 +53,7 @@ set(METALLIB_KERNEL_SOURCES
+     kernels/fa_vec_q5_0.metal
+     kernels/fa_vec_q5_1.metal
+     kernels/fa_vec_q8_0.metal
++    kernels/moe_decode.metal
+     kernels/mul_mv.metal
+     kernels/mul_mv_mma.metal
+     kernels/mul_mm.metal
+diff --git a/ggml/src/ggml-metal/ggml-metal-device.m b/ggml/src/ggml-metal/ggml-metal-device.m
+index 50e8fd9..fd769e8 100644
+--- a/ggml/src/ggml-metal/ggml-metal-device.m
++++ b/ggml/src/ggml-metal/ggml-metal-device.m
+@@ -1646,6 +1646,17 @@ bool ggml_metal_device_supports_op(ggml_metal_device_t dev, const struct ggml_te
+                default:
+                     return false;
+             }
++        case GGML_OP_MOE_DECODE:
++            return op->src[0]->type == GGML_TYPE_F32 &&
++                   op->src[1]->type == GGML_TYPE_Q4_K &&
++                   op->src[2]->type == GGML_TYPE_Q4_K &&
++                   op->src[3]->type == GGML_TYPE_Q5_K &&
++                   op->src[4]->type == GGML_TYPE_I32 &&
++                   op->src[5]->type == GGML_TYPE_F32 &&
++                   op->src[0]->ne[0] == 2048 && op->src[0]->ne[1] == 1 &&
++                   op->src[1]->ne[1] == 512  && op->src[1]->ne[2] == 256 &&
++                   op->src[3]->ne[0] == 512  && op->src[4]->ne[0] >= 1 &&
++                   op->src[4]->ne[0] <= 8;
+         case GGML_OP_NONE:
+         case GGML_OP_RESHAPE:
+         case GGML_OP_VIEW:
+diff --git a/ggml/src/ggml-metal/ggml-metal-ops.cpp b/ggml/src/ggml-metal/ggml-metal-ops.cpp
+index 8856ef2..fc529d9 100644
+--- a/ggml/src/ggml-metal/ggml-metal-ops.cpp
++++ b/ggml/src/ggml-metal/ggml-metal-ops.cpp
+@@ -333,6 +333,10 @@ static int ggml_metal_op_encode_impl(ggml_metal_op_t ctx, int idx) {
+             {
+                 n_fuse = ggml_metal_op_glu(ctx, idx);
+             } break;
++        case GGML_OP_MOE_DECODE:
++            {
++                n_fuse = ggml_metal_op_moe_decode(ctx, idx);
++            } break;
+         case GGML_OP_SUM:
+             {
+                 n_fuse = ggml_metal_op_sum(ctx, idx);
+@@ -988,6 +992,58 @@ int ggml_metal_op_glu(ggml_metal_op_t ctx, int idx) {
+     return 1;
+ }
+ 
++// fused routed-MoE decode for one token (Qwen4 Q4_K gate/up, Q5_K down)
++int ggml_metal_op_moe_decode(ggml_metal_op_t ctx, int idx) {
++    ggml_tensor * op = ctx->node(idx);
++
++    ggml_metal_library_t lib = ctx->lib;
++    ggml_metal_encoder_t enc = ctx->enc;
++
++    const int64_t n_embd = op->src[0]->ne[0];
++    const int64_t n_ff   = op->src[1]->ne[1];
++    int32_t top_k  = (int32_t) op->src[4]->ne[0];
++
++    GGML_ASSERT(n_embd == 2048);
++    GGML_ASSERT(n_ff   == 512);
++    GGML_ASSERT(top_k >= 1 && top_k <= 8);
++
++    ggml_metal_buffer_id b_dst = ggml_metal_get_buffer_id(op);
++    ggml_metal_buffer_id b_act = b_dst;
++    b_act.offs += (size_t) n_embd * sizeof(float);   // dst = [out | act(8*n_ff)]
++
++    {
++        auto p = ggml_metal_library_get_pipeline(lib, "moe_gate_up_swiglu");
++
++        ggml_metal_encoder_set_pipeline(enc, p);
++        ggml_metal_encoder_set_buffer  (enc, ggml_metal_get_buffer_id(op->src[0]), 0);
++        ggml_metal_encoder_set_buffer  (enc, ggml_metal_get_buffer_id(op->src[1]), 1);
++        ggml_metal_encoder_set_buffer  (enc, ggml_metal_get_buffer_id(op->src[2]), 2);
++        ggml_metal_encoder_set_buffer  (enc, ggml_metal_get_buffer_id(op->src[4]), 3);
++        ggml_metal_encoder_set_buffer  (enc, ggml_metal_get_buffer_id(op->src[5]), 4);
++        ggml_metal_encoder_set_buffer  (enc, b_act,                                5);
++        ggml_metal_encoder_set_bytes   (enc, &top_k, sizeof(top_k), 6);
++
++        ggml_metal_encoder_dispatch_threadgroups(enc, top_k * (n_ff/4), 1, 1, 128, 1, 1);
++    }
++
++    ggml_metal_encoder_memory_barrier(enc);
++
++    {
++        auto p = ggml_metal_library_get_pipeline(lib, "moe_down_weighted");
++
++        ggml_metal_encoder_set_pipeline(enc, p);
++        ggml_metal_encoder_set_buffer  (enc, ggml_metal_get_buffer_id(op->src[3]), 0);
++        ggml_metal_encoder_set_buffer  (enc, ggml_metal_get_buffer_id(op->src[4]), 1);
++        ggml_metal_encoder_set_buffer  (enc, b_act,                                2);
++        ggml_metal_encoder_set_buffer  (enc, b_dst,                                3);
++        ggml_metal_encoder_set_bytes   (enc, &top_k, sizeof(top_k), 4);
++
++        ggml_metal_encoder_dispatch_threadgroups(enc, n_embd/4, 1, 1, 128, 1, 1);
++    }
++
++    return 1;
++}
++
+ int ggml_metal_op_sum(ggml_metal_op_t ctx, int idx) {
+     ggml_tensor * op  = ctx->node(idx);
+ 
+diff --git a/ggml/src/ggml-metal/ggml-metal-ops.h b/ggml/src/ggml-metal/ggml-metal-ops.h
+index 2330bff..1e675da 100644
+--- a/ggml/src/ggml-metal/ggml-metal-ops.h
++++ b/ggml/src/ggml-metal/ggml-metal-ops.h
+@@ -61,6 +61,7 @@ int ggml_metal_op_repeat            (ggml_metal_op_t ctx, int idx);
+ int ggml_metal_op_acc               (ggml_metal_op_t ctx, int idx);
+ int ggml_metal_op_unary             (ggml_metal_op_t ctx, int idx);
+ int ggml_metal_op_glu               (ggml_metal_op_t ctx, int idx);
++int ggml_metal_op_moe_decode        (ggml_metal_op_t ctx, int idx);
+ int ggml_metal_op_sum               (ggml_metal_op_t ctx, int idx);
+ int ggml_metal_op_sum_rows          (ggml_metal_op_t ctx, int idx);
+ int ggml_metal_op_cumsum            (ggml_metal_op_t ctx, int idx);
+diff --git a/ggml/src/ggml-metal/kernels/moe_decode.metal b/ggml/src/ggml-metal/kernels/moe_decode.metal
+new file mode 100644
+index 0000000..13ff4dc
+--- /dev/null
++++ b/ggml/src/ggml-metal/kernels/moe_decode.metal
+@@ -0,0 +1,266 @@
++// Fused MoE decode kernels for Qwen4-35B-A3B (qwen4exp) UD-Q4_K_XL.
++//
++// Target layout, taken from the real GGUF (see kernel/README.md):
++//   ffn_gate_exps : Q4_K [2048, 512, 256]  (ne0 = hidden, ne1 = moe_ff, ne2 = expert)
++//   ffn_up_exps   : Q4_K [2048, 512, 256]
++//   ffn_down_exps : Q5_K [512, 2048, 256]  (ne0 = moe_ff, ne1 = hidden, ne2 = expert)
++//   ffn_gate_inp  : F32  [2048, 256]
++//
++// Decode (n_tokens == 1) only.  Three kernels:
++//   1. moe_router_top8      : router logits -> softmax -> top-k -> normalized weights
++//   2. moe_gate_up_swiglu   : silu(gate_e . x) * (up_e . x) * w_e for every selected expert
++//   3. moe_down_weighted    : sum_e w_e * (down_e . act_e)
++//
++// Kernels 2 and 3 can also be driven by ids/weights produced by llama.cpp;
++// see moe_decode.h.  All accumulation is fp32.
++//
++// Only Q4_K for gate/up and Q5_K for down are instantiated: that is what the
++// UD-Q4_K_XL quantization actually contains.  Other quants are rejected by the
++// host wrapper so a mismatch can never silently produce wrong tokens.
++
++#include <metal_stdlib>
++using namespace metal;
++
++constant constexpr int kHidden   = 2048;
++constant constexpr int kFF       = 512;
++constant constexpr int kExperts  = 256;
++constant constexpr int kMaxTopK  = 8;
++constant constexpr int kRowsPerTG = 4;   // one simdgroup per row
++
++constant constexpr int kQ4KBlockBytes = 144; // d(2) + dmin(2) + scales(12) + qs(128)
++constant constexpr int kQ5KBlockBytes = 176; // d(2) + dmin(2) + scales(12) + qh(32) + qs(128)
++constant constexpr int kQ4KRowBytes = (kHidden / 256) * kQ4KBlockBytes; // 1152
++constant constexpr int kQ5KRowBytes = (kFF     / 256) * kQ5KBlockBytes; // 352
++
++struct scale_min {
++    uchar d;
++    uchar m;
++};
++
++// same 6-bit unpacking as ggml get_scale_min_k4()
++static inline scale_min get_scale_min_k4(int j, device const uchar * q) {
++    scale_min r;
++    if (j < 4) {
++        r.d = q[j]     & 63;
++        r.m = q[j + 4] & 63;
++    } else {
++        r.d = (q[j + 4] & 0x0F) | ((q[j - 4] >> 6) << 4);
++        r.m = (q[j + 4] >> 4  ) | ((q[j    ] >> 6) << 4);
++    }
++    return r;
++}
++
++// ---------------------------------------------------------------------------
++// 1. router: x . gate_inp -> sigmoid/softmax -> top-k -> normalized weights
++// ---------------------------------------------------------------------------
++// One threadgroup of 256 threads, one thread per expert.  The router weights
++// are F32 for this model (2 MiB per layer); the dot is 2048 MACs per thread.
++kernel void moe_router_top8(
++        device const float * x        [[buffer(0)]],
++        device const float * gate_inp [[buffer(1)]], // [kHidden, kExperts] row per expert
++        device int         * ids      [[buffer(2)]], // [kMaxTopK] out
++        device float       * weights  [[buffer(3)]], // [kMaxTopK] out
++        constant int       & top_k    [[buffer(4)]],
++        constant float     & w_scale  [[buffer(5)]],
++        uint   tid  [[thread_index_in_threadgroup]],
++        uint   tgsz [[threads_per_threadgroup]]) {
++
++    threadgroup float sh[256];
++    threadgroup float probs[256];
++
++    const int e = (int) tid;
++
++    float acc = 0.0f;
++    if (e < kExperts) {
++        const device float * w = gate_inp + (size_t) e * kHidden;
++        for (int i = 0; i < kHidden; ++i) {
++            acc += w[i] * x[i];
++        }
++    }
++    sh[e] = acc;
++    threadgroup_barrier(mem_flags::mem_threadgroup);
++
++    // max
++    for (uint s = tgsz >> 1; s > 0; s >>= 1) {
++        if (tid < s) sh[tid] = max(sh[tid], sh[tid + s]);
++        threadgroup_barrier(mem_flags::mem_threadgroup);
++    }
++    const float mx = sh[0];
++    threadgroup_barrier(mem_flags::mem_threadgroup);
++
++    // exp + sum
++    sh[e] = (e < kExperts) ? exp(acc - mx) : 0.0f;
++    threadgroup_barrier(mem_flags::mem_threadgroup);
++    for (uint s = tgsz >> 1; s > 0; s >>= 1) {
++        if (tid < s) sh[tid] += sh[tid + s];
++        threadgroup_barrier(mem_flags::mem_threadgroup);
++    }
++    const float sum = sh[0];
++
++    // sh[e] was overwritten by the reduction, recompute the normalized prob
++    probs[e] = (e < kExperts) ? exp(acc - mx) / sum : 0.0f;
++    threadgroup_barrier(mem_flags::mem_threadgroup);
++
++    if (tid == 0) {
++        int   bi[kMaxTopK];
++        float bv[kMaxTopK];
++        for (int k = 0; k < kMaxTopK; ++k) { bi[k] = -1; bv[k] = -INFINITY; }
++        const int kk = min(top_k, kMaxTopK);
++        for (int i = 0; i < kExperts; ++i) {
++            const float v = probs[i];
++            if (v > bv[kk - 1]) {
++                int pos = kk - 1;
++                while (pos > 0 && bv[pos - 1] < v) {
++                    bv[pos] = bv[pos - 1];
++                    bi[pos] = bi[pos - 1];
++                    --pos;
++                }
++                bv[pos] = v;
++                bi[pos] = i;
++            }
++        }
++        float s = 0.0f;
++        for (int k = 0; k < kk; ++k) s += bv[k];
++        // llama.cpp clamps the sum to the smallest f16 normal before dividing
++        const float denom = max(s, 6.103515625e-5f);
++        for (int k = 0; k < kk; ++k) {
++            ids[k]     = bi[k];
++            weights[k] = bv[k] / denom * w_scale;
++        }
++    }
++}
++
++// ---------------------------------------------------------------------------
++// 2. gate/up/swiglu for all selected experts
++// ---------------------------------------------------------------------------
++// grid = top_k * (kFF / kRowsPerTG) threadgroups, 32*kRowsPerTG threads.
++// Each simdgroup owns one (expert, row).  Every lane covers 64 contiguous
++// values = one 64-value group of a Q4_K super-block (32 low nibbles + 32 high
++// nibbles), so a lane needs exactly one scale/min pair per half.
++kernel void moe_gate_up_swiglu(
++        device const float * x       [[buffer(0)]],
++        device const uchar * gate_w  [[buffer(1)]],
++        device const uchar * up_w    [[buffer(2)]],
++        device const int   * ids     [[buffer(3)]],
++        device const float * weights [[buffer(4)]],
++        device float       * act     [[buffer(5)]], // [kMaxTopK * kFF] out
++        constant int       & top_k   [[buffer(6)]],
++        uint3  tgpig [[threadgroup_position_in_grid]],
++        ushort lane  [[thread_index_in_simdgroup]],
++        ushort sgitg [[simdgroup_index_in_threadgroup]]) {
++
++    const int rb_per_e = kFF / kRowsPerTG;
++    const int e   = (int) (tgpig.x / rb_per_e);
++    const int rb  = (int) (tgpig.x % rb_per_e);
++    const int row = rb * kRowsPerTG + (int) sgitg;
++    if (e >= top_k || row >= kFF) return;
++
++    const int expert = ids[e];
++    if (expert < 0 || expert >= kExperts) return;
++
++    const int blk = (int) (lane >> 2);   // 0..7
++    const int grp = (int) (lane & 3);    // 64-value group inside the block
++
++    const size_t row_off = (size_t) expert * (kFF * kQ4KRowBytes) + (size_t) row * kQ4KRowBytes;
++    const device uchar * gb = gate_w + row_off + blk * kQ4KBlockBytes;
++    const device uchar * ub = up_w   + row_off + blk * kQ4KBlockBytes;
++
++    const float dg  = (float) *((device const half *) (gb + 0));
++    const float mdg = (float) *((device const half *) (gb + 2));
++    const float du  = (float) *((device const half *) (ub + 0));
++    const float mdu = (float) *((device const half *) (ub + 2));
++
++    const scale_min sg0 = get_scale_min_k4(2 * grp + 0, gb + 4);
++    const scale_min sg1 = get_scale_min_k4(2 * grp + 1, gb + 4);
++    const scale_min su0 = get_scale_min_k4(2 * grp + 0, ub + 4);
++    const scale_min su1 = get_scale_min_k4(2 * grp + 1, ub + 4);
++
++    const float dg0 = dg * sg0.d, mg0 = mdg * sg0.m;
++    const float dg1 = dg * sg1.d, mg1 = mdg * sg1.m;
++    const float du0 = du * su0.d, mu0 = mdu * su0.m;
++    const float du1 = du * su1.d, mu1 = mdu * su1.m;
++
++    const device uchar * qg = gb + 16 + 32 * grp;
++    const device uchar * qu = ub + 16 + 32 * grp;
++
++    const int xbase = lane * 64;
++    float ag = 0.0f;
++    float au = 0.0f;
++
++    for (int l = 0; l < 32; ++l) {
++        const uchar qgv = qg[l];
++        const uchar quv = qu[l];
++        const float x0 = x[xbase + l];
++        const float x1 = x[xbase + l + 32];
++        ag += x0 * (dg0 * (float) (qgv & 0x0F) - mg0);
++        ag += x1 * (dg1 * (float) (qgv >> 4)   - mg1);
++        au += x0 * (du0 * (float) (quv & 0x0F) - mu0);
++        au += x1 * (du1 * (float) (quv >> 4)   - mu1);
++    }
++
++    const float g = simd_sum(ag);
++    const float u = simd_sum(au);
++
++    if (lane == 0) {
++        // ggml silu: x / (1 + exp(-x))
++        const float s = g / (1.0f + exp(-g));
++        act[e * kFF + row] = s * u * weights[e];
++    }
++}
++
++// ---------------------------------------------------------------------------
++// 3. down projection + weighted sum over the selected experts
++// ---------------------------------------------------------------------------
++// grid = kHidden / kRowsPerTG threadgroups.  One simdgroup per output row.
++// Each lane covers 16 contiguous values of the 512-value Q5_K row: half of one
++// 32-value sub-block.  The low nibble is in qs, the 5th bit in qh bit s.
++kernel void moe_down_weighted(
++        device const uchar * down_w  [[buffer(0)]],
++        device const int   * ids     [[buffer(1)]],
++        device const float * act     [[buffer(2)]], // already multiplied by router weight
++        device float       * out     [[buffer(3)]], // [kHidden]
++        constant int       & top_k   [[buffer(4)]],
++        uint3  tgpig [[threadgroup_position_in_grid]],
++        ushort lane  [[thread_index_in_simdgroup]],
++        ushort sgitg [[simdgroup_index_in_threadgroup]]) {
++
++    const int row = (int) (tgpig.x * kRowsPerTG + sgitg);
++    if (row >= kHidden) return;
++
++    const int blk  = (int) (lane >> 4);      // 0 or 1 (512 = 2 x 256)
++    const int v    = ((int) lane & 15) * 16; // 0,16,...,240
++    const int s    = v >> 5;                 // sub-block 0..7
++    const int voff = v & 31;                 // 0 or 16
++
++    float acc = 0.0f;
++
++    for (int e = 0; e < top_k; ++e) {
++        const int expert = ids[e];
++        if (expert < 0 || expert >= kExperts) continue;
++
++        const device uchar * rp = down_w + (size_t) expert * (kHidden * kQ5KRowBytes)
++                                         + (size_t) row * kQ5KRowBytes + blk * kQ5KBlockBytes;
++        const float d  = (float) *((device const half *) (rp + 0));
++        const float md = (float) *((device const half *) (rp + 2));
++
++        const scale_min sm = get_scale_min_k4(s, rp + 4);
++        const float d1 = d  * sm.d;
++        const float m1 = md * sm.m;
++
++        const device uchar * ql = rp + 48 + 32 * (s >> 1) + voff;
++        const device uchar * qh = rp + 16 + voff;
++        const device float * a  = act + e * kFF + blk * 256 + s * 32 + voff;
++
++        const uchar bit = (uchar) (1u << s);
++        const bool  hi  = (s & 1) != 0;
++
++        for (int t = 0; t < 16; ++t) {
++            const int q4 = hi ? (ql[t] >> 4) : (ql[t] & 0x0F);
++            const int q5 = q4 + ((qh[t] & bit) ? 16 : 0);
++            acc += a[t] * (d1 * (float) q5 - m1);
++        }
++    }
++
++    const float total = simd_sum(acc);
++    if (lane == 0) out[row] = total;
++}
+diff --git a/ggml/src/ggml.c b/ggml/src/ggml.c
+index dff1f31..a52c661 100644
+--- a/ggml/src/ggml.c
++++ b/ggml/src/ggml.c
+@@ -1118,9 +1118,11 @@ static const char * GGML_OP_NAME[GGML_OP_COUNT] = {
+     "SLEEP",
+ 
+     "SIGMOID_BACK",
++
++    "MOE_DECODE",
+ };
+ 
+-static_assert(GGML_OP_COUNT == 101, "GGML_OP_COUNT != 101");
++static_assert(GGML_OP_COUNT == 102, "GGML_OP_COUNT != 102");
+ 
+ static const char * GGML_OP_SYMBOL[GGML_OP_COUNT] = {
+     "none",
+@@ -1235,9 +1237,11 @@ static const char * GGML_OP_SYMBOL[GGML_OP_COUNT] = {
+     "sleep(x)",
+ 
+     "sigmoid_back(x)",
++
++    "moe_decode(x, gate, up, down, ids, w)",
+ };
+ 
+-static_assert(GGML_OP_COUNT == 101, "GGML_OP_COUNT != 101");
++static_assert(GGML_OP_COUNT == 102, "GGML_OP_COUNT != 102");
+ 
+ static_assert(GGML_OP_POOL_COUNT == 2, "GGML_OP_POOL_COUNT != 2");
+ 
+@@ -3541,6 +3545,40 @@ struct ggml_tensor * ggml_mul_mat_id_ext(
+     return result;
+ }
+ 
++struct ggml_tensor * ggml_moe_decode(
++        struct ggml_context * ctx,
++        struct ggml_tensor  * x,
++        struct ggml_tensor  * gate_exps,
++        struct ggml_tensor  * up_exps,
++        struct ggml_tensor  * down_exps,
++        struct ggml_tensor  * ids,
++        struct ggml_tensor  * weights) {
++    GGML_ASSERT(x->type == GGML_TYPE_F32);
++    GGML_ASSERT(gate_exps->type == GGML_TYPE_Q4_K);
++    GGML_ASSERT(up_exps->type   == GGML_TYPE_Q4_K);
++    GGML_ASSERT(down_exps->type == GGML_TYPE_Q5_K);
++    GGML_ASSERT(ids->type == GGML_TYPE_I32);
++    GGML_ASSERT(weights->type == GGML_TYPE_F32);
++    GGML_ASSERT(x->ne[1] == 1);           // decode only
++    GGML_ASSERT(ids->ne[0] <= 8);         // scratch is sized for 8
++    GGML_ASSERT(gate_exps->ne[0] == x->ne[0]);
++    GGML_ASSERT(down_exps->ne[0] == gate_exps->ne[1]);
++
++    // [out | act scratch]; the public result is a view of the first part
++    struct ggml_tensor * all = ggml_new_tensor_1d(ctx, GGML_TYPE_F32,
++            x->ne[0] + 8*gate_exps->ne[1]);
++
++    all->op     = GGML_OP_MOE_DECODE;
++    all->src[0] = x;
++    all->src[1] = gate_exps;
++    all->src[2] = up_exps;
++    all->src[3] = down_exps;
++    all->src[4] = ids;
++    all->src[5] = weights;
++
++    return ggml_view_1d(ctx, all, x->ne[0], 0);
++}
++
+ // ggml_out_prod
+ 
+ static inline bool ggml_can_out_prod(const struct ggml_tensor * t0, const struct ggml_tensor * t1) {
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index e14fd2a..b73e1aa 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -18,6 +18,7 @@
+ #include "llama-memory-recurrent.h"
+ 
+ #include <cassert>
++#include <cstdlib>
+ #include <cmath>
+ #include <algorithm>
+ #include <array>
+@@ -2574,6 +2575,26 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+     //call early so that topk-moe can be used
+     ggml_build_forward_expand(gf, weights);
+ 
++    // Fused decode path for Qwen4-35B-A3B UD-Q4_K_XL on Metal (opt-in).
++    // Replaces gate/up matvec + swiglu + down matvec + 8-way weighted sum with
++    // two kernels.  Off by default so it can be A/B'd against the stock graph.
++    if (n_tokens == 1 &&
++        std::getenv("LLAMA_MOE_DECODE") != nullptr &&
++        arch == LLM_ARCH_QWEN4EXP &&
++        gate_exps && up_exps && down_exps && !gate_up_exps && !weight_before_ffn &&
++        !gate_exps_b && !up_exps_b && !down_exps_b && !exp_probs_b && !post_exp_norm &&
++        gate_exps->type == GGML_TYPE_Q4_K && up_exps->type == GGML_TYPE_Q4_K &&
++        down_exps->type == GGML_TYPE_Q5_K &&
++        gate_exps->ne[0] == 2048 && gate_exps->ne[1] == 512 && gate_exps->ne[2] == 256 &&
++        down_exps->ne[0] == 512 && down_exps->ne[1] == 2048 &&
++        n_expert_used >= 1 && n_expert_used <= 8 &&
++        selected_experts->type == GGML_TYPE_I32 && weights->type == GGML_TYPE_F32) {
++        ggml_tensor * fused = ggml_moe_decode(ctx0, cur, gate_exps, up_exps, down_exps,
++                                              selected_experts, weights);
++        cb(fused, "ffn_moe_decode", il);
++        return fused;
++    }
++
+     // benchmark only: the expert GEMMs use random ids, the router above is not changed
+     if (cparams.moe_random_routing && n_expert == hparams.n_expert && n_expert_used <= hparams.n_expert_used_max() && n_tokens <= ubatch.n_tokens) {
+         // fused top-k kernels write the router ids together with the weights, so keep the ids alive until here

@@ -19,6 +19,8 @@ int main(int argc, char ** argv) {
     int ctx = 2048, max_tokens = 8, threads = 0, chunk = 16;
     float temp = 0.0f;
     uint64_t seed = 1234;
+    bool no_metal = false;
+    std::string metal_lib;
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--model") && i + 1 < argc) path = argv[++i];
         else if (!std::strcmp(argv[i], "--prompt") && i + 1 < argc) prompt = argv[++i];
@@ -28,6 +30,8 @@ int main(int argc, char ** argv) {
         else if (!std::strcmp(argv[i], "--chunk") && i + 1 < argc) chunk = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--temp") && i + 1 < argc) temp = (float) std::atof(argv[++i]);
         else if (!std::strcmp(argv[i], "--seed") && i + 1 < argc) seed = (uint64_t) std::strtoull(argv[++i], nullptr, 10);
+        else if (!std::strcmp(argv[i], "--no-metal")) no_metal = true;
+        else if (!std::strcmp(argv[i], "--metal-lib") && i + 1 < argc) metal_lib = argv[++i];
         else { std::fprintf(stderr, "unknown arg %s\n", argv[i]); return 2; }
     }
     if (path.empty()) { std::fprintf(stderr, "usage: qwen4-forward-test --model PATH [--prompt TEXT]\n"); return 2; }
@@ -42,6 +46,8 @@ int main(int argc, char ** argv) {
         opt.n_threads = threads;
         opt.prefill_chunk = chunk;
         opt.verbose = true;
+        opt.use_metal_plugin = !no_metal;
+        opt.metal_lib = metal_lib;
         Engine engine;
         engine.init(&model, opt);
         std::printf("engine: %s, %d threads, ctx %d, chunk %d\n",

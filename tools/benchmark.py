@@ -195,6 +195,19 @@ def prefill(port, length):
     return completion(port, tokens, 1)
 
 
+def code_workload(port):
+    path = Path("/Applications/oMLX.app/Contents/Resources/omlx/admin/bench_corpora/code_python.txt")
+    text = path.read_text(encoding="utf-8")
+    samples = {}
+    for length in (1024, 4096):
+        prefix = f"BENCH-{hashlib.sha256(str(length).encode()).hexdigest()[:32]} "
+        tokens = tokenize(port, prefix + text)
+        if len(tokens) < length:
+            raise ValueError("The installed oMLX corpus is too short for this workload")
+        samples[str(length)] = completion(port, tokens[:length], 64, ignore_eos=True)
+    return samples
+
+
 def needle(port, budget):
     target = "CATALOG-47291"
     paragraph = (
@@ -213,7 +226,7 @@ def needle(port, budget):
     return outcome
 
 
-def run(config, *, gate, smoke, chat_eval):
+def run(config, *, gate, smoke, chat_eval, code_eval):
     _, shards = model_paths()
     model = shards[0][0]
     profile, idle, idle_gpu = preflight()
@@ -239,8 +252,11 @@ def run(config, *, gate, smoke, chat_eval):
     start = time.monotonic()
     environment = os.environ.copy()
     environment.pop("QWEN4_MTP_HEAD_ROWS", None)
+    environment.pop("LLAMA_MOE_DECODE", None)
     if "mtp_head_rows" in config:
         environment["QWEN4_MTP_HEAD_ROWS"] = str(config["mtp_head_rows"])
+    if config.get("fused_moe"):
+        environment["LLAMA_MOE_DECODE"] = "1"
     with log_path.open("w") as log:
         server = subprocess.Popen(flags, cwd=ROOT, env=environment, stdout=log, stderr=log)
         guard = MemoryGuard(server, config["memory_cap_gib"] * GIB, idle_gpu)
@@ -284,6 +300,8 @@ def run(config, *, gate, smoke, chat_eval):
                     return request(port, route, body, timeout)
 
                 result["openai_chat"] = evaluate(client, model_id, config["parallel"])
+            if code_eval:
+                result["code_workload"] = code_workload(port)
             result["valid"] = True
         except (OSError, TimeoutError, ValueError, RuntimeError, KeyError) as error:
             detail = error.read().decode(errors="replace") if isinstance(error, urllib.error.HTTPError) else str(error)
@@ -314,12 +332,13 @@ def main():
     parser.add_argument("--gate", action="store_true", help="Run long-context retrieval")
     parser.add_argument("--smoke", action="store_true", help="Run a short bring-up check")
     parser.add_argument("--chat", action="store_true", help="Also run the shared OpenAI chat workload")
+    parser.add_argument("--code-corpus", action="store_true", help="Run the installed oMLX code corpus at 1024 and 4096 tokens")
     args = parser.parse_args()
     with (ROOT / ".git/qwen4-gpu.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             for path in args.configs:
-                result = run(json.loads(path.read_text()), gate=args.gate, smoke=args.smoke, chat_eval=args.chat)
+                result = run(json.loads(path.read_text()), gate=args.gate, smoke=args.smoke, chat_eval=args.chat, code_eval=args.code_corpus)
                 with (ROOT / "ledger.jsonl").open("a") as ledger:
                     ledger.write(json.dumps(result) + "\n")
                 print(json.dumps({k: v for k, v in result.items() if k not in ("decode", "prefill", "needles")}), flush=True)
