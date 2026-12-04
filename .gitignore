@@ -8,3 +8,4 @@ build/
 *.gguf
 results/*.log
 results/*.pid
+/kernel/testdata/
