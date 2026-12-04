@@ -24,10 +24,10 @@ def client():
     if not api_key:
         raise RuntimeError("oMLX has no saved admin API key in its local settings")
 
-    def request(path, payload=None, timeout=15):
+    def request(path, payload=None, timeout=15, method=None):
         data = None if payload is None else json.dumps(payload).encode()
         headers = {"Authorization": "Bearer " + api_key, "Content-Type": "application/json"}
-        return urlopen(Request(base_url + path, data, headers), timeout=timeout)
+        return urlopen(Request(base_url + path, data, headers, method=method), timeout=timeout)
 
     return request
 
@@ -54,7 +54,7 @@ def wait_for_files(config, seconds):
 def run(config, wait_seconds, chat_eval):
     wait_for_files(config, wait_seconds)
     request = client()
-    model = config["repository"].split("/", 1)[1]
+    model = config.get("model_id") or config["repository"].split("/", 1)[1]
     model_path = f"/admin/api/models/{quote(model, safe='')}"
     profile, gpu_idle, _ = preflight()
     active = query(request, "/admin/api/bench/active")
@@ -109,7 +109,7 @@ def run(config, wait_seconds, chat_eval):
             "result": query(request, run_url + "/results"),
         }
         RESULTS.mkdir(exist_ok=True)
-        (RESULTS / "omlx-oq4e.json").write_text(json.dumps(record, indent=2) + "\n")
+        (RESULTS / (config["id"] + ".json")).write_text(json.dumps(record, indent=2) + "\n")
         active = query(request, "/admin/api/bench/active")
         if not active["running"] and not active["queue"]:
             try:
@@ -123,9 +123,10 @@ def run(config, wait_seconds, chat_eval):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wait-seconds", type=int, default=0)
+    parser.add_argument("--config", type=Path, default=ROOT / "configs/omlx.json")
     parser.add_argument("--chat", action="store_true", help="Also run the shared OpenAI chat workload")
     args = parser.parse_args()
-    config = json.loads((ROOT / "configs/omlx.json").read_text())
+    config = json.loads(args.config.read_text())
     try:
         with (ROOT / ".git/qwen4-gpu.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
