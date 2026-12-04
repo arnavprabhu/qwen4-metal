@@ -6,6 +6,10 @@ build/
 *.air
 *.metallib
 *.gguf
+*.safetensors
+.env
+.env.*
+!.env.example
 results/*.log
 results/*.pid
 /kernel/testdata/

@@ -1,0 +1,27 @@
+name: Benchmark report
+description: Share a reproduction or a measured performance change.
+title: "[Benchmark] "
+body:
+  - type: textarea
+    id: environment
+    attributes:
+      label: Hardware and software
+      description: Include the Apple chip, GPU cores, unified memory, macOS, and backend revision.
+      placeholder: M5 Pro, 20 GPU cores, 64 GiB, macOS 27.2.1, Splash 1.7.6
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Configuration and command
+      description: Include the model revision, quantization, draft, prompt and output lengths, and request count.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Measurements and controls
+      description: Share decode tok/s, prefill or TTFT if available, memory, and the matching control runs. Remove credentials and private prompts.
+    validations:
+      required: true

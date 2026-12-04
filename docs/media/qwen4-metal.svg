@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="390" viewBox="0 0 1200 390" role="img" aria-labelledby="title desc">
+  <title id="title">Qwen4 Metal</title>
+  <desc id="desc">The resident IQ4_XS profile measured 127.5 tokens per second in short chat on M5 Pro.</desc>
+  <defs>
+    <linearGradient id="background" x2="1" y2="1">
+      <stop stop-color="#0b1323"/>
+      <stop offset="1" stop-color="#102c37"/>
+    </linearGradient>
+    <linearGradient id="silicon" x2="1" y2="1">
+      <stop stop-color="#19384b"/>
+      <stop offset="1" stop-color="#0d242f"/>
+    </linearGradient>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M24 0H0V24" fill="none" stroke="#41677a" stroke-opacity=".27"/>
+    </pattern>
+    <clipPath id="frame"><rect width="1200" height="390" rx="24"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="390" fill="url(#background)"/>
+    <rect x="682" width="518" height="390" fill="url(#grid)"/>
+    <path d="M0 387h1200" stroke="#5eead4" stroke-width="6"/>
+    <path d="M785 119h-59l-40 40h-56m153 21h-45l-34 34h-52m132 45h-81l-31 31h-41m408-169h51l30-30h80m-161 94h78l30 30h53m-161 44h73l30 30h58" fill="none" stroke="#438288" stroke-width="2"/>
+    <g fill="#67e8d1">
+      <circle cx="630" cy="159" r="4"/><circle cx="652" cy="214" r="4"/>
+      <circle cx="628" cy="290" r="4"/><circle cx="1120" cy="91" r="4"/>
+      <circle cx="1147" cy="215" r="4"/><circle cx="1142" cy="289" r="4"/>
+    </g>
+    <rect x="776" y="80" width="271" height="230" rx="22" fill="#0c1e2b" stroke="#58878e"/>
+    <rect x="790" y="94" width="243" height="202" rx="15" fill="url(#silicon)" stroke="#5eead4" stroke-opacity=".65"/>
+    <path d="M820 153h32m-32 12h72m-72 12h55m68 82h59m-31-12h31" fill="none" stroke="#4a808a" stroke-width="3"/>
+    <path d="M820 118h182M820 267h182" fill="none" stroke="#4a808a" stroke-opacity=".48"/>
+    <g font-family="system-ui, -apple-system, sans-serif">
+      <text x="64" y="86" fill="#83f3df" font-size="17" font-weight="650" letter-spacing="3">APPLE SILICON INFERENCE</text>
+      <text x="59" y="168" fill="#f4f9ff" font-size="80" font-weight="700" letter-spacing="-4">Qwen4 Metal</text>
+      <text x="64" y="224" fill="#c2d3e2" font-size="25">Qwen4-35B-A3B · GGUF · DFlash2</text>
+      <text x="64" y="310" fill="#83f3df" font-size="48" font-weight="700">127.5</text>
+      <text x="233" y="307" fill="#d9e6ef" font-size="22">tok/s short chat</text>
+      <text x="911" y="217" fill="#f4f9ff" font-size="42" text-anchor="middle" font-weight="650">M5 Pro</text>
+    </g>
+  </g>
+</svg>

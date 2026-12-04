@@ -4,7 +4,7 @@ Fused decode kernels for the routed MoE block of `unsloth/Qwen4-35B-A3B-GGUF`
 `UD-Q4_K_XL`, plus a drop-in `GGML_OP_MOE_DECODE` integration for the installed
 llama.cpp (`v1.1.0`, commit `171527522610996f5f0acf12334e185156ca8f44`).
 
-The target is the real model, not a proxy. Metadata read from the GGUF:
+The table describes the model and the quantized expert layout in its first 16 blocks.
 
 | field | value |
 |---|---|
@@ -103,7 +103,7 @@ Current status:
 | fused op vs stock llama.cpp graph, exact F32 expert copies | 1.1e-6 abs |
 | fused op vs stock graph with Q4_K weights (CPU) | 2.0e-2 abs — expected: the CPU `mul_mat_id` path quantizes activations to Q8 |
 | clean checkout + patch, `ggml-metal` and `libllama` build | PASS |
-| Metal numerical test / benchmark | **not run yet** — left for the sequential GPU window |
+| Metal numerical test / benchmark | PASS. All 2,048 output values met tolerance, with 1.13e-6 maximum absolute error. [Measured results](RESULTS.md) |
 
 The Metal kernels compile into both the standalone `.metallib` and llama.cpp's
 embedded library. A correct GPU run must print `PASS` and match `ref[0..3]` to
@@ -152,12 +152,14 @@ Patch: `integration/llama-moe-decode.patch` against
 * in `build_moe_ffn`, when `LLAMA_MOE_DECODE` is set and the shapes/types match
   this quant, emits the fused op for `n_tokens == 1` and returns early.
 
-Apply and build:
+From the Qwen4 Metal repository root, apply and build the original integration:
 
 ```sh
-git clone https://github.com/ggml-org/llama.cpp.git llama.cpp
-cd llama.cpp && git checkout 171527522610996f5f0acf12334e185156ca8f44
-git apply ../kernel/integration/llama-moe-decode.patch
+patch_path="$PWD/kernel/integration/llama-moe-decode.patch"
+git clone https://github.com/ggml-org/llama.cpp.git .build/llama-kernel-original
+cd .build/llama-kernel-original
+git checkout 171527522610996f5f0acf12334e185156ca8f44
+git apply "$patch_path"
 
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DLLAMA_METAL=ON \
       -DGGML_METAL_EMBED_LIBRARY=ON -DLLAMA_CURL=OFF
