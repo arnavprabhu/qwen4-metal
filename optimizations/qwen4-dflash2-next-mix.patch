@@ -1,0 +1,36 @@
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index e88a12e..29c0e26 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -5,6 +5,7 @@
+
+ #include <algorithm>
+ #include <cinttypes>
++#include <cstdlib>
+
+ // bad metadata must be catchable: GGML_ASSERT aborts the whole process
+ static void qwen4exp_require_nonzero(const llama_model_loader & ml, llm_kv kid, uint32_t value) {
+@@ -504,8 +511,10 @@ llama_model_qwen4exp::graph::graph(const llm_graph_params & params) :
+     // make sure hc_init is in the same graph split as the first layer (-sm tensor)
+     ggml_build_forward_expand(gf, res_hc);
+
++    static const bool radixark_next_mix = std::getenv("QWEN4_DFLASH_NEXT_MIX") != nullptr;
+     for (int il = 0; il < n_layer; ++il) {
+-        if ((size_t) il < cparams.embeddings_layer_inp.size() && cparams.embeddings_layer_inp[il]) {
++        const bool capture = (size_t) il < cparams.embeddings_layer_inp.size() && cparams.embeddings_layer_inp[il];
++        if (capture && !radixark_next_mix) {
+             res->t_layer_inp[il] = hc_stream_mean(ctx0, res_hc);
+             cb(res->t_layer_inp[il], "layer_inp", il);
+             ggml_build_forward_expand(gf, res->t_layer_inp[il]);
+@@ -524,6 +533,11 @@ llama_model_qwen4exp::graph::graph(const llm_graph_params & params) :
+                 il);
+         ggml_tensor * cur = attn_mix.cur;
+
++        if (capture && radixark_next_mix) {
++            // The RadixArk draft was trained on the next block's attention
++            // mixer input. Reuse that projection at the requested tap.
++            res->t_layer_inp[il] = cur;
++        }
+         ggml_build_forward_expand(gf, cur);
+
+         if (hparams.is_recr(il)) {

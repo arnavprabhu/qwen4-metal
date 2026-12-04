@@ -13,6 +13,7 @@ _OPTIONS = {
     "mtp_cache_only": "QWEN4_MTP_CACHE_ONLY",
     "qsa_full_pool_mask": "QWEN4_QSA_FULL_POOL_MASK",
     "mtp_draft_argmax": "QWEN4_MTP_DRAFT_ARGMAX",
+    "dflash_next_mix": "QWEN4_DFLASH_NEXT_MIX",
 }
 
 

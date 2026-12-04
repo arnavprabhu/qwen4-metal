@@ -2,8 +2,21 @@
 set -eu
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-source_dir="$root/.build/llama-fast"
 revision=59b716523f1ba73be12a9f0f51eb4c072b7fa523
+case "${1:-}" in
+    --dflash2)
+        source_dir="$root/.build/llama-dflash"
+        set -- qwen4-dflash2-next-mix
+        ;;
+    '')
+        source_dir="$root/.build/llama-fast"
+        set -- qwen4-mtp-cache-only qwen4-mtp-draft-argmax
+        ;;
+    *)
+        echo "Usage: $0 [--dflash2]" >&2
+        exit 2
+        ;;
+esac
 
 if [ ! -d "$source_dir/.git" ]; then
     mkdir -p "$source_dir"
@@ -21,9 +34,9 @@ if [ "$(git -C "$source_dir" rev-parse HEAD)" != "$revision" ]; then
     echo "The decode backend checkout is at a different revision." >&2
     exit 1
 fi
-for name in qwen4-mtp-cache-only qwen4-mtp-draft-argmax; do
+for name in "$@"; do
     patch="$root/optimizations/$name.patch"
-    if git -C "$source_dir" apply --check "$patch"; then
+    if git -C "$source_dir" apply --check "$patch" 2>/dev/null; then
         git -C "$source_dir" apply "$patch"
     elif ! git -C "$source_dir" apply --reverse --check "$patch"; then
         echo "The decode backend could not apply $name." >&2
