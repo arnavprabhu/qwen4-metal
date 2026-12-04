@@ -299,12 +299,15 @@ def run(config, *, gate, smoke, chat_eval, code_eval):
     environment.pop("QWEN4_MTP_HEAD_ROWS", None)
     environment.pop("QWEN4_MTP_FIRST_DRAFT_CONTINUE_P", None)
     environment.pop("LLAMA_MOE_DECODE", None)
+    environment.pop("GGML_METAL_TENSOR_DISABLE", None)
     if "mtp_head_rows" in config:
         environment["QWEN4_MTP_HEAD_ROWS"] = str(config["mtp_head_rows"])
     if "mtp_first_draft_continue_p" in config:
         environment["QWEN4_MTP_FIRST_DRAFT_CONTINUE_P"] = str(config["mtp_first_draft_continue_p"])
     if config.get("fused_moe"):
         environment["LLAMA_MOE_DECODE"] = "1"
+    if config.get("metal_tensor_disabled"):
+        environment["GGML_METAL_TENSOR_DISABLE"] = "1"
     with log_path.open("w") as log:
         server = subprocess.Popen(flags, cwd=ROOT, env=environment, stdout=log, stderr=log)
         guard = MemoryGuard(server, config["memory_cap_gib"] * GIB, idle_gpu)
