@@ -26,8 +26,10 @@ The Q4-dense variant re-quantizes selected Q8_0 projections in a separate GGUF. 
 ```sh
 ./tools/fetch_reference.sh
 python3 tools/build_decode_quant.py --output-head
-python3 tools/serve.py --config configs/qwen4-metal-mtp-2-q4-dense-head.json
+python3 tools/serve.py --config configs/qwen4-metal-mtp-1-q4-dense-head.json
 ```
+
+One draft proposal gave the highest short-chat throughput. Use `configs/qwen4-metal-mtp-2-q4-dense-head.json` for decode after the 4K code prompt. Both settings passed the 8K retrieval and API checks.
 
 ## Standalone runtime and Metal kernels
 
