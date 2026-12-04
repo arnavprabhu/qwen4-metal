@@ -181,8 +181,10 @@ def completion(port, prompt, tokens, *, ignore_eos=False):
     }
 
 
-def tokenize(port, text):
-    return query(port, "/tokenize", {"content": text, "add_special": False})["tokens"]
+def tokenize(port, text, *, parse_special=False):
+    return query(port, "/tokenize", {
+        "content": text, "add_special": False, "parse_special": parse_special,
+    })["tokens"]
 
 
 def prefill(port, length):
@@ -214,10 +216,12 @@ def needle(port, budget):
         "The observatory catalog contains information about astronomical instruments and their repair. "
         "On rainy days the curators update the history of the mountain station. "
     )
-    intro = tokenize(port, "Answer using the records. Find the access code for Marina's record.\n")
+    intro = tokenize(port, "<|im_start|>user\nAnswer using the records. Find the access code for Marina's record.\n",
+                     parse_special=True)
     haystack = tokenize(port, paragraph * budget)
     marker = tokenize(port, f"\nMarina's access code is {target}.\n")
-    suffix = tokenize(port, "\nQuestion: What is Marina's access code? Reply with only the code.\n")
+    suffix = tokenize(port, "\nQuestion: What is Marina's access code? Reply with only the code."
+                      "<|im_end|>\n<|im_start|>assistant\n<think></think>", parse_special=True)
     middle = budget // 2
     pad = budget - len(intro) - len(marker) - len(suffix)
     prompt = intro + haystack[:middle] + marker + haystack[middle:pad] + suffix
