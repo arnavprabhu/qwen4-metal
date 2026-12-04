@@ -34,8 +34,9 @@ void usage() {
         "  --threads N        CPU worker threads (default cores-1, capped 16)\n"
         "  --chunk N          prefill chunk size (default 64)\n"
         "  --max-seqs N       state slots advertised (default 2)\n"
-        "  --metal-lib PATH   custom kernel dylib (default: auto-detect)\n"
-        "  --no-metal         disable the kernel plug-in\n"
+        "  --metal-lib PATH   custom kernel dylib (also enables the plug-in)\n"
+        "  --metal            enable auto-detected Metal kernel plug-in\n"
+        "  --no-metal         disable the kernel plug-in (default)\n"
         "  --inspect          print model/state information and exit\n"
         "  --smoke TEXT       run one chat completion through the native executor and exit\n"
         "  --max-tokens N     smoke generation limit (default 32)\n"
@@ -57,6 +58,7 @@ int main(int argc, char ** argv) {
     float smoke_temp = 0.0f;
     bool inspect = false;
     bool no_metal = false;
+    bool want_metal = false;
     bool verbose = false;
     std::string smoke_text;
     std::string metal_lib;
@@ -71,6 +73,7 @@ int main(int argc, char ** argv) {
         else if (!std::strcmp(argv[i], "--max-seqs") && i + 1 < argc) max_seqs = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--metal-lib") && i + 1 < argc) metal_lib = argv[++i];
         else if (!std::strcmp(argv[i], "--no-metal")) no_metal = true;
+        else if (!std::strcmp(argv[i], "--metal")) want_metal = true;
         else if (!std::strcmp(argv[i], "--inspect")) inspect = true;
         else if (!std::strcmp(argv[i], "--smoke") && i + 1 < argc) smoke_text = argv[++i];
         else if (!std::strcmp(argv[i], "--max-tokens") && i + 1 < argc) smoke_max = std::atoi(argv[++i]);
@@ -96,7 +99,7 @@ int main(int argc, char ** argv) {
         eo.ctx = ctx;
         eo.max_seqs = max_seqs;
         eo.prefill_chunk = chunk;
-        eo.use_metal_plugin = !no_metal;
+        eo.use_metal_plugin = !no_metal && (want_metal || !metal_lib.empty());
         eo.metal_lib = metal_lib;
         eo.verbose = verbose;
         Engine engine;

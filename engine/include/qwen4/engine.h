@@ -31,7 +31,7 @@ struct EngineOptions {
     int ctx = 16384;
     int max_seqs = 2;
     int prefill_chunk = 64;
-    bool use_metal_plugin = true;
+    bool use_metal_plugin = false;
     std::string metal_lib;
     bool verbose = false;
 };

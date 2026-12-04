@@ -27,7 +27,7 @@ engine/
 | decode | ~2.0 tok/s CPU (8 threads, warm, ctx 512) |
 | KV/state | GDN recurrent + conv, QSA K/V, indexer raw/pooled, PLE conv |
 | OpenAI API | `/v1/models`, `/v1/chat/completions`, `/v1/completions`, SSE, `/health` |
-| Metal plug-in | ABI + loader; auto-loads `optimizations/native-metal/build/libqwen4-kernels.dylib` |
+| Metal plug-in | ABI + loader; opt-in, dylib loads and passed a coordinator end-to-end smoke (31 tokens, `hello`) |
 | MTP speculative decoding | not implemented in this revision |
 | prefix/state snapshot cache | not implemented in this revision |
 
@@ -70,7 +70,9 @@ and `libdl`; it does not link llama.cpp.
 ```sh
 ./scripts/inspect.sh
 ./scripts/smoke.sh                 # CPU reference/ggml kernels, 2 tokens
-./scripts/serve.sh                 # http://127.0.0.1:8080
+./scripts/serve.sh                 # http://127.0.0.1:8080 (CPU + ggml kernels)
+QWEN4_METAL=1 ./scripts/serve.sh    # opt-in Metal plug-in
+./scripts/metal_smoke.sh           # one sequential Metal chat smoke
 QWEN4_BENCH_METAL=1 ./scripts/bench.sh   # GPU path, run only when the machine is idle
 ```
 
@@ -106,10 +108,10 @@ Reused low-level kernels, stated explicitly:
   dependency, not a graph runtime; if it is missing, the fully native scalar
   path is used. It is roughly 3-4x faster at decode.
 * The optional Metal path loads a dylib that exports the ABI in
-  `kernel_api.h`. The currently available implementation is
-  `optimizations/native-metal/build/libqwen4-kernels.dylib`; it accelerates
-  Q8_0/Q4_K/Q5_K/Q6_K matmuls for up to 4 tokens. Anything it declines falls
-  through to the CPU path.
+  `kernel_api.h`. It is **opt-in** (`--metal` / `--metal-lib` / `QWEN4_METAL=1`)
+  because the remainder of the graph still runs on the CPU. It accelerates Q8_0/Q4_K/Q5_K/Q6_K matmuls for up to 4 tokens; anything it
+  declines falls through to the CPU path. The server prints which backend is
+  active.
 * The **reference oracle** `tools/ref_logits.cpp` links libllama. It is only a
   validation tool, never used by the server.
 

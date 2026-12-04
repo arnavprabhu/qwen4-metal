@@ -75,7 +75,19 @@ are compute-limited and are the target for the Metal plug-in.
 
 ## Metal plug-in validation
 
-Q8_0, Q4_K, Q5_K and Q6_K matvec each matched the scalar reference on 257 real checkpoint rows and two input vectors. The largest absolute difference was 2.32e-6. The full Metal-enabled engine returned `hello` for a 31-token greedy chat prompt. That smoke test took 5.22 s of prefill and 0.47 s to generate and stop. It is a correctness check with one emitted token.
+Q8_0, Q4_K, Q5_K and Q6_K matvec each matched the scalar reference on 257 real
+checkpoint rows and two input vectors. The largest absolute difference was
+2.32e-6. Sequential end-to-end smoke, recorded in
+`results/native-metal-smoke.log`:
+
+```
+backend: cpu+ggml-kernels+metal-plugin, threads: 8
+prompt tokens: 31
+output: hello
+prefill 5221.9 ms (5.9 tok/s), decode 467.0 ms for 1 token, total 5.7 s
+```
+
+A subsequent 40-token prompt generated the same 16-token continuation with both native backends. CPU/ggml took 6.32 s for prefill and 5.51 s for decode (2.91 tok/s). The Metal plug-in took 6.17 s and 4.02 s (3.98 tok/s). These are single smoke measurements. The plug-in accepts up to four rows in one call. Larger prefill matmuls use the CPU.
 
 ## Not yet measured
 

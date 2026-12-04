@@ -9,7 +9,6 @@
 using namespace qwen4;
 
 static double bench(Model & m, const char * name, int e, int T, int iters, bool fast) {
-    const auto & t = m.info(name);
     const MatView w = e >= 0 ? m.expert(name, e) : m.mat(name);
     std::vector<float> x((size_t) T * w.n_in), y((size_t) T * w.n_out);
     std::mt19937 rng(1);

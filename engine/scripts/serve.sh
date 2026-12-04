@@ -7,5 +7,7 @@ PORT="${QWEN4_PORT:-8080}"
 CTX="${QWEN4_CTX:-16384}"
 THREADS="${QWEN4_THREADS:-0}"
 CHUNK="${QWEN4_CHUNK:-64}"
+EXTRA=()
+if [[ "${QWEN4_METAL:-0}" == "1" ]]; then EXTRA+=(--metal); fi
 exec ./build/qwen4-server --model "$MODEL" --host 127.0.0.1 --port "$PORT" \
-  --ctx "$CTX" --threads "$THREADS" --chunk "$CHUNK" "$@"
+  --ctx "$CTX" --threads "$THREADS" --chunk "$CHUNK" "${EXTRA[@]}" "$@"

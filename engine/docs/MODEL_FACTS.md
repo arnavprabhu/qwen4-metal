@@ -80,7 +80,10 @@ error loading model vocabulary: unknown pre-tokenizer type: 'qwen4'
 
 The pinned Unsloth tree at `~/.unsloth/llama.cpp` (source commit
 `6f4cc4d72556554a7c137de536e2fbd93fd7f907`, release `b11985-mix-c116c32`)
-has the same tokenizer-pre gap.
+has the same tokenizer-pre gap. The coordinator later switched the reference
+to upstream commit `59b716523f1ba73be12a9f0f51eb4c072b7fa523`, which includes
+the Qwen4 tokenizer registration (ggml-org/llama.cpp#33626). The installed
+Homebrew binary is still the old b12774 and still rejects the checkpoint.
 
 For reference-oracle work only, we made an APFS clone of the two shards and
 overwrote the 5-byte `qwen4` pre-tokenizer string with `qwen2` (same length, so

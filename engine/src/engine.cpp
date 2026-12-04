@@ -622,7 +622,7 @@ void Engine::qsa_forward(SeqState & st, int il, const std::vector<int32_t> & tok
                 }
                 tok_score_[pp] = score / std::sqrt((float) c.idx_dim);
             }
-            std::iota(top_idx_.begin(), top_idx_.begin() + ntop, 0);
+            std::iota(top_idx_.begin(), top_idx_.begin() + n_pool, 0);
             std::partial_sort(top_idx_.begin(), top_idx_.begin() + ntop, top_idx_.begin() + n_pool,
                               [&](int a, int b) { return tok_score_[a] > tok_score_[b]; });
             for (int i = 0; i < ntop; ++i) {

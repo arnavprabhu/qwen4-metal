@@ -13,7 +13,7 @@ Apple M5 Pro with 20 GPU cores, 64 GiB unified memory, macOS 27.2.1 and AC power
 | Expert weights streamed per layer | 15.2 MB |
 | Implied expert kernel bandwidth | 276.4 GB/s |
 
-The end-to-end experiment used the rebased patch at upstream commit `59b716523f1ba73be12a9f0f51eb4c072b7fa523`, the same local executable on both sides, one 8,192-token slot and no MTP. Turning the fused graph on changes only eligible single-token MoE blocks.
+The end-to-end experiment used the rebased patch at upstream commit `59b716523f1ba73be12a9f0f51eb4c072b7fa523`, the same local executable on both sides, one 8,192-token slot and no MTP. The fused graph matches layers 0–15, which are the 16 blocks with the exact Q4_K/Q4_K/Q5_K tensor layout. The scope is single-token decode.
 
 | Round | Decode median tok/s | PP512 tok/s | PP2048 tok/s |
 | --- | ---: | ---: | ---: |
