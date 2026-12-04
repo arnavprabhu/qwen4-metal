@@ -1,0 +1,42 @@
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index e88a12e..5e7220e 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -5,6 +5,7 @@
+ 
+ #include <algorithm>
+ #include <cinttypes>
++#include <cstdlib>
+ 
+ // bad metadata must be catchable: GGML_ASSERT aborts the whole process
+ static void qwen4exp_require_nonzero(const llama_model_loader & ml, llm_kv kid, uint32_t value) {
+@@ -673,7 +674,28 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
+     cb(cur, "result_norm", -1);
+     res->t_embd = cur;
+ 
+-    cur = build_lora_mm(model.output, cur);
++    // The shortlist applies only to proposals. Verification still uses every
++    // vocabulary row of the target model, and omitted IDs retain zero draft
++    // probability. Keep the trailing range for Qwen4 control and stop tokens.
++    const char * shortlist_value = std::getenv("QWEN4_MTP_HEAD_ROWS");
++    char * shortlist_end = nullptr;
++    const int64_t shortlist = shortlist_value ? std::strtoll(shortlist_value, &shortlist_end, 10) : 0;
++    const int64_t n_vocab = model.output->ne[1];
++    constexpr int64_t control_rows = 1024;
++    if (shortlist_value && shortlist_end != shortlist_value && *shortlist_end == '\0' &&
++            shortlist > 0 && shortlist < n_vocab - control_rows && (!loras || loras->empty())) {
++        ggml_tensor * prefix = ggml_view_2d(ctx0, model.output, model.output->ne[0],
++                shortlist, model.output->nb[1], 0);
++        ggml_tensor * suffix = ggml_view_2d(ctx0, model.output, model.output->ne[0],
++                control_rows, model.output->nb[1], (n_vocab - control_rows)*model.output->nb[1]);
++        ggml_tensor * a = ggml_mul_mat(ctx0, prefix, cur);
++        ggml_tensor * b = ggml_mul_mat(ctx0, suffix, cur);
++        ggml_tensor * mask = ggml_fill(ctx0, ggml_new_tensor_2d(ctx0, GGML_TYPE_F32,
++                n_vocab - shortlist - control_rows, a->ne[1]), -INFINITY);
++        cur = ggml_concat(ctx0, ggml_concat(ctx0, a, mask, 0), b, 0);
++    } else {
++        cur = build_lora_mm(model.output, cur);
++    }
+     cb(cur, "result_output", -1);
+     res->t_logits = cur;
+ }

@@ -7,6 +7,7 @@ from datetime import datetime
 import fcntl
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import signal
@@ -236,8 +237,12 @@ def run(config, *, gate, smoke, chat_eval):
     log_path = RESULTS / f"{stamp}-{config['id']}.log"
     result["server_log"] = log_path.name
     start = time.monotonic()
+    environment = os.environ.copy()
+    environment.pop("QWEN4_MTP_HEAD_ROWS", None)
+    if "mtp_head_rows" in config:
+        environment["QWEN4_MTP_HEAD_ROWS"] = str(config["mtp_head_rows"])
     with log_path.open("w") as log:
-        server = subprocess.Popen(flags, cwd=ROOT, stdout=log, stderr=log)
+        server = subprocess.Popen(flags, cwd=ROOT, env=environment, stdout=log, stderr=log)
         guard = MemoryGuard(server, config["memory_cap_gib"] * GIB, idle_gpu)
         guard.thread.start()
         try:
