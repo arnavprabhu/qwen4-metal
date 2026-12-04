@@ -1,0 +1,29 @@
+{
+  "id": "local-mtp-2-mma-nsg8",
+  "server": ".build/llama-ref/build/bin/llama-server",
+  "backend_revision": "59b716523f1ba73be12a9f0f51eb4c072b7fa523",
+  "port": 18124,
+  "context": 8192,
+  "parallel": 1,
+  "memory_cap_gib": 50,
+  "args": [
+    "--n-gpu-layers",
+    "all",
+    "--batch-size",
+    "2048",
+    "--ubatch-size",
+    "512",
+    "--flash-attn",
+    "on",
+    "--threads",
+    "6",
+    "--cache-ram",
+    "0",
+    "--no-context-shift",
+    "--spec-type",
+    "draft-mtp",
+    "--spec-draft-n-max",
+    "2"
+  ],
+  "metal_decode_nsg": 8
+}
