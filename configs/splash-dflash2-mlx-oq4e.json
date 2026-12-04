@@ -1,0 +1,21 @@
+{
+  "engine": "splash",
+  "server": "/opt/homebrew/Cellar/splash/1.7.6/bin/splash",
+  "backend_revision": "847c53d",
+  "draft_manifest": "configs/dflash2-draft.json",
+  "model_id": "mlx-community/Qwen4-35B-A3B-oQ4e-mtp",
+  "port": 18125,
+  "context": 8192,
+  "parallel": 1,
+  "memory_cap_gib": 50,
+  "args": [
+    "--language-only",
+    "--no-webui",
+    "--max-memory",
+    "46G",
+    "--max-cache-disk",
+    "0"
+  ],
+  "id": "splash-dflash2-mlx-oq4e",
+  "mlx_directory": ".build/splash-oq4e"
+}

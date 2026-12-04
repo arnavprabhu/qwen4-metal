@@ -27,7 +27,7 @@ def bind(library, name, result, *args):
 
 def model_paths(directory=None, manifest_path=MANIFEST):
     manifest = json.loads(Path(manifest_path).read_text())
-    folder = ROOT / Path(directory or manifest["directory"]).expanduser()
+    folder = Path(directory).expanduser() if directory else ROOT / Path(manifest["directory"]).expanduser()
     paths = []
     for shard in manifest["shards"]:
         path = folder / shard["name"]

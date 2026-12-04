@@ -279,6 +279,10 @@ def qualify_chat(port, *, splash=False):
     settings = {"reasoning_effort": "none"} if splash else {
         "chat_template_kwargs": {"reasoning_effort": "off", "enable_thinking": False},
     }
+    chat = query(port, route, base | settings | {
+        "messages": [{"role": "user", "content": "Reply with exactly OK."}],
+        "max_tokens": 16,
+    })["choices"][0]
     asked = reply(messages, tools=[lookup], tool_choice="required", **settings)
     calls = asked.get("tool_calls", [])
     completed = False
@@ -296,13 +300,14 @@ def qualify_chat(port, *, splash=False):
         cache_args = {"model": model, "prompt": cache_args["prompt"] * 8, "max_tokens": 1, "temperature": 0}
     query(port, route, cache_args)
     cache_stats = query(port, route, cache_args)["timings"]
-    return {"reasoning_answer": bool(re.search(r"\b(?:11|eleven)\b", reasoning.get("content") or "", re.I)),
+    return {"chat_stops": chat["finish_reason"] == "stop" and "OK" in (chat["message"].get("content") or ""),
+            "reasoning_answer": bool(re.search(r"\b(?:11|eleven)\b", reasoning.get("content") or "", re.I)),
             "reasoning_exposed": bool(reasoning.get("reasoning_content")),
             "tools_roundtrip": completed,
             "cached_tokens": cache_stats.get("cache_n", 0)}
 
 
-def run(config, *, gate, smoke, chat_eval, code_eval):
+def run(config, *, gate, smoke, chat_eval, code_eval, long_decode=False):
     splash = config.get("engine") == "splash"
     profile, idle, idle_gpu = preflight()
     port = config["port"]
@@ -390,9 +395,23 @@ def run(config, *, gate, smoke, chat_eval, code_eval):
                 def client(route, body, timeout):
                     return request(port, route, body, timeout)
 
-                result["openai_chat"] = evaluate(client, model_id, config["parallel"], splash=splash)
+                result["openai_chat"] = evaluate(client, model_id, config["parallel"], splash=splash,
+                                                 max_tokens=config.get("chat_tokens", 64))
             if code_eval:
                 result["code_workload"] = code_workload(port, complete=complete, encode=encode)
+            if long_decode:
+                prompt = ("<|im_start|>user\nWrite a detailed, chapter-length account of the history of "
+                          "astronomical observation across different cultures. Start with ancient "
+                          "observatories and continue through modern space telescopes. Describe the "
+                          "instruments and ideas with named examples and dates. Write at least "
+                          "7,000 words.<|im_end|>\n<|im_start|>assistant\n<think></think>")
+                per_slot = config["context"] if splash else config["context"] // config["parallel"]
+                if per_slot < 1024:
+                    raise ValueError("Long decode needs at least a 1,024-token request context")
+                sustained = complete(port, prompt, min(6144, per_slot - 256))
+                result["long_decode"] = sustained
+                if sustained["timings"]["predicted_ms"] < 30_000 or (sustained["unique_sixgrams_fraction"] or 0) < 0.5:
+                    raise RuntimeError("Long decode ended before 30 seconds or repeated its output")
             result["valid"] = True
         except (OSError, TimeoutError, ValueError, RuntimeError, KeyError) as error:
             detail = error.read().decode(errors="replace") if isinstance(error, urllib.error.HTTPError) else str(error)
@@ -424,12 +443,14 @@ def main():
     parser.add_argument("--smoke", action="store_true", help="Run a short bring-up check")
     parser.add_argument("--chat", action="store_true", help="Also run the shared OpenAI chat workload")
     parser.add_argument("--code-corpus", action="store_true", help="Run the installed oMLX code corpus at 1024 and 4096 tokens")
+    parser.add_argument("--long-decode", action="store_true", help="Check sustained, nonrepeating decode for at least 30 seconds")
     args = parser.parse_args()
     with (ROOT / ".git/qwen4-gpu.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             for path in args.configs:
-                result = run(json.loads(path.read_text()), gate=args.gate, smoke=args.smoke, chat_eval=args.chat, code_eval=args.code_corpus)
+                result = run(json.loads(path.read_text()), gate=args.gate, smoke=args.smoke, chat_eval=args.chat,
+                             code_eval=args.code_corpus, long_decode=args.long_decode)
                 with (ROOT / "ledger.jsonl").open("a") as ledger:
                     ledger.write(json.dumps(result) + "\n")
                 print(json.dumps({k: v for k, v in result.items() if k not in ("decode", "prefill", "needles")}), flush=True)

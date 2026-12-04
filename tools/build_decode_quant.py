@@ -29,16 +29,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-head", action="store_true",
                         help="Also requantize the shared target and draft vocabulary projection")
+    parser.add_argument("--splash", action="store_true",
+                        help="Keep fused hyper-connection down/inject projections in Q8_0 for Splash")
     args = parser.parse_args()
     source, shards = model_paths()
     library = ctypes.CDLL(BASE_LIBRARY)
     tensors = [tensor for path, _ in shards for tensor in read_shard(library, path)[1]]
     replacements = {t["name"] for t in tensors if quantize_tensor(t)}
+    if args.splash:
+        replacements = {name for name in replacements if not name.endswith("_down_inject.weight")}
     if not replacements:
         raise RuntimeError("No compatible dense Q8_0 projections")
     if args.output_head:
         replacements.add("output.weight")
     variant = "Q4-Dense-Head" if args.output_head else "Q4-Dense"
+    if args.splash:
+        variant += "-Splash"
     destination = ROOT / ".build" / f"qwen4-{variant.lower()}"
     destination.mkdir(parents=True, exist_ok=True)
     output = destination / f"Qwen4-35B-A3B-{variant}.gguf"

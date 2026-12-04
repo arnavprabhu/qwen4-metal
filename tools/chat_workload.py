@@ -71,10 +71,10 @@ def chat(request, model_id, prompt, max_tokens=64, *, splash=False):
     return result
 
 
-def evaluate(request, model_id, parallel=1, *, splash=False):
+def evaluate(request, model_id, parallel=1, *, splash=False, max_tokens=64):
     prompts = [q + " Write at least 120 words." for q in QUESTIONS]
     single = []
-    sample_chat = partial(chat, request, model_id, splash=splash)
+    sample_chat = partial(chat, request, model_id, max_tokens=max_tokens, splash=splash)
     for prompt in prompts:
         sample = sample_chat(prompt)
         single.append(sample)
@@ -90,4 +90,10 @@ def evaluate(request, model_id, parallel=1, *, splash=False):
             futures = [pool.submit(sample_chat, q) for q in prompts[:parallel]]
             streams = [future.result() for future in futures]
         result["concurrent_tokens_per_second"] = sum(s["completion_tokens"] for s in streams) / (time.monotonic() - start)
+    if splash:
+        speculation = [sample["metrics"].get("speculation", {}) for sample in single]
+        cycles = sum(sample.get("cycles", 0) for sample in speculation)
+        if not cycles:
+            raise RuntimeError("The DFlash2 benchmark did not report any draft cycles")
+        result["tokens_per_cycle"] = sum(sample["completion_tokens"] for sample in single) / cycles
     return result
