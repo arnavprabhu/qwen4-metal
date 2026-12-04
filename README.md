@@ -4,20 +4,27 @@ This project serves Unsloth Qwen4-35B-A3B on the M5 Pro. The pins in [configs/mo
 
 ## DFlash2 on Metal
 
-The DFlash2 profiles use Splash 1.7.6 with the pinned RadixArk draft and an 8,192-token request limit. Launch the original GGUF with:
+The DFlash2 profiles use Splash 1.7.6 with the pinned RadixArk draft and an 8,192-token request limit. The single-request speed profile uses Unsloth's UD-IQ4_XS with the PLE embedding table resident in memory.
 
 ```sh
-python3 tools/serve.py --config configs/splash-dflash2-xl.json
+python3 tools/serve.py --config best-dflash2.json
 ```
 
-Use `http://127.0.0.1:18125/v1` and model ID `unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL`. Send `reasoning_effort: "none"` for a direct answer. The launcher serves text and tool calls. The verifier adapts its row count online, so details of greedy output can vary at near ties. The `verify-all` profile keeps the verification width fixed.
+Use `http://127.0.0.1:18125/v1` and model ID `unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS`. Send `reasoning_effort: "none"` for a direct answer. The launcher serves text and tool calls. The verifier adapts its row count online, so details of greedy output can vary at near ties. The `verify-all` profile keeps the verification width fixed.
+
+Use [the four-request profile](configs/splash-dflash2-iq4-xs-resident-c4.json) for concurrent throughput or [the streamed-PLE profile](configs/splash-dflash2-iq4-xs.json) to reduce memory use. The original UD-Q4_K_XL is available with [resident PLE](configs/splash-dflash2-xl-resident-ple.json) or [streamed PLE](configs/splash-dflash2-xl.json). UD-IQ4_XS is a separate, lower-precision checkpoint and can produce different text.
+
+The resident IQ4 run median was 127.5 tok/s for short chat and 104.4 tok/s after 4K of code across three speed runs. Its continuous qualification reached 110.2 tok/s over 6,144 generated tokens. The four-request profile reached 215.7 tok/s aggregate over short chats and passed eight 8,128-token concurrent retrieval requests. See [the run ledger](ledger.jsonl) and [experiment history](PLAN.md).
+
+```sh
+python3 tools/benchmark.py best-dflash2.json --gate --chat --code-corpus --long-decode
+```
 
 If you need to fetch the pinned draft and the faster IQ4 target:
 
 ```sh
-hf download RadixArk/Qwen4-35B-A3B-Dflash2 \
+hf download RadixArk/Qwen4-35B-A3B-Dflash2 config.json model.safetensors \
   --revision cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7 \
-  --include config.json model.safetensors \
   --local-dir ~/.omlx/models/RadixArk/Qwen4-35B-A3B-Dflash2
 hf download unsloth/Qwen4-35B-A3B-GGUF \
   --revision 85a51187d937d87d799be9a10fa30732ee31432c \
@@ -40,6 +47,16 @@ The separate llama.cpp experiment converts the RadixArk draft to GGUF and captur
 ./tools/build_decode_backend.sh --dflash2
 uv run --no-project --with .build/llama-dflash/gguf-py python tools/convert_dflash2.py
 python3 tools/serve.py --config configs/llama-dflash2-xl-next-mix.json
+```
+
+A custom [Splash build](tools/build_splash_dflash.sh) also supports a smaller draft-only vocabulary with full-vocabulary fallback. The narrowed draft was slower in the measured A/B/A comparison. The paired configs use the prefixes `splash-dflash2-iq4-xs-custom-control` and `splash-dflash2-iq4-xs-custom-vocab`.
+
+The Splash-compatible Q4 projection experiment keeps the fused down/inject projections in Q8_0. It gave the fastest 1K code continuation among the first-pass runs. The separately re-quantized model can change the target output.
+
+```sh
+./tools/fetch_reference.sh
+python3 tools/build_decode_quant.py --output-head --splash
+python3 tools/serve.py --config configs/splash-dflash2-q4-head-compatible.json
 ```
 
 ## Custom llama.cpp MTP backend
